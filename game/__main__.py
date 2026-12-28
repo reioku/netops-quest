@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import struct
 import sys
 import threading
@@ -26,7 +27,20 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8080)
     ap.add_argument("--no-browser", action="store_true")
     ap.add_argument("--no-docker", action="store_true", help="强制使用纯 Python 回退后端")
+    ap.add_argument("--allow-remote", action="store_true",
+                    help="显式允许绑定非本机地址（无认证与会话隔离，仅限可信网络）")
     args = ap.parse_args()
+
+    try:
+        loopback = ipaddress.ip_address(args.host).is_loopback
+    except ValueError:
+        loopback = False
+    if not loopback and not args.allow_remote:
+        print(f"已拒绝绑定非本机地址 {args.host}：本服务没有认证与会话隔离。")
+        print("仅在可信网络中部署时，才显式追加 --allow-remote（风险自负）。")
+        raise SystemExit(2)
+    if not loopback:
+        print("警告：服务已绑定非本机地址，且无认证/授权/会话隔离，请勿暴露给不可信用户。")
 
     ensure_certs()
     if not args.no_browser:

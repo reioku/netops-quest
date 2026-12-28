@@ -137,6 +137,7 @@ archives/          原始发布压缩包与扩展包安装说明（不纳入版�
 
 ## 设计边界（诚实说明）
 
+- **仅推荐本机单人使用**：默认只监听 `127.0.0.1`，websocket 做 Origin 校验，非本机绑定需显式 `--allow-remote`；HTTP API 无认证、全局单会话。详见 [安全边界与部署说明](docs/SECURITY.md)。
 - **受限 shell 不是安全沙箱**：它只做命令白名单和路径防手滑，不要在生产环境用。
 - **回退模式是简化模式**：没有独立容器网络，DNS 需要用 `dig @127.0.0.1 -p 5353` / `curl --resolve` 指定，浏览器部分降级。界面上有明确标注。
 - **两种后端覆盖全部关卡**：01–05 关有 Docker 模板，容器网络更接近真实拓扑；没有 Docker 时同样能用纯 Python 后端通关。
@@ -153,6 +154,7 @@ archives/          原始发布压缩包与扩展包安装说明（不纳入版�
 - [流量分析复盘](docs/TRAFFIC_ANALYSIS.md)
 - [故障排查](docs/TROUBLESHOOTING.md)
 - [架构](docs/ARCHITECTURE.md)
+- [安全边界与部署说明](docs/SECURITY.md)
 - [关卡格式](docs/LEVEL_FORMAT.md)
 - [怎么加新关卡](docs/ADD_A_LEVEL.md)
 - [学习者路线](docs/LEARNING_PATH.md)

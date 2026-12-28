@@ -37,13 +37,25 @@ def workspace_path(session: str) -> Path:
     return VAR_DIR / "workspaces" / safe
 
 
+def _safe_target(workspace: Path, rel: str) -> Path:
+    """把相对路径解析到 workspace 内，拦截 ../、绝对路径与符号链接越界。"""
+    p = Path(rel)
+    if p.is_absolute() or ".." in p.parts:
+        raise PermissionError(f"非法路径: {rel}")
+    base = workspace.resolve()
+    target = (base / p).resolve()
+    if base not in target.parents:
+        raise PermissionError("越界访问")
+    return target
+
+
 def create_workspace(level: dict, session: str = "default") -> Path:
     ws = workspace_path(session)
     if ws.exists():
         shutil.rmtree(ws)
     ws.mkdir(parents=True)
     for rel, content in (level.get("workspace") or {}).items():
-        target = ws / rel
+        target = _safe_target(ws, rel)
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
     if not (ws / "lab.yaml").exists():
@@ -78,16 +90,11 @@ def list_files(workspace: Path) -> list[dict]:
 
 
 def read_file(workspace: Path, rel: str) -> str:
-    target = (workspace / rel).resolve()
-    if workspace.resolve() not in target.parents:
-        raise PermissionError("越界访问")
-    return target.read_text(encoding="utf-8")
+    return _safe_target(workspace, rel).read_text(encoding="utf-8")
 
 
 def write_file(workspace: Path, rel: str, text: str) -> None:
-    target = (workspace / rel).resolve()
-    if workspace.resolve() not in target.parents:
-        raise PermissionError("越界访问")
+    target = _safe_target(workspace, rel)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(text, encoding="utf-8")
 # 注：部分内容可能由AI生成

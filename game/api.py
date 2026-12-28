@@ -8,6 +8,7 @@ import sys
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import urlparse
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.responses import PlainTextResponse
@@ -243,6 +244,14 @@ def open_browser():
 
 @app.websocket("/ws/terminal")
 async def terminal(ws: WebSocket):
+    # 跨站 WebSocket 防护：只接受本机页面发起的升级请求。
+    # Origin 缺省（非浏览器本地客户端）放行；跨站 Origin 在握手前拒绝。
+    origin = ws.headers.get("origin")
+    if origin:
+        host = (urlparse(origin).hostname or "").lower()
+        if host not in {"127.0.0.1", "localhost", "::1"}:
+            await ws.close(code=1008)
+            return
     await ws.accept()
     if SESSION.level is None:
         await ws.send_text("尚未开始关卡")

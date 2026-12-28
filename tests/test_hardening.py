@@ -41,8 +41,7 @@ def test_expected_dead_port_conflict_is_reported():
 def test_issue_cert_rejects_path_escape(tmp_path):
     ws = tmp_path / "ws"
     ws.mkdir()
-    shutil = __import__("shutil")
-    shutil.copytree(state.CERT_DIR, ws / "certs")
+    (ws / "certs").mkdir()
     shell = Shell(None, ws, {})
     for out in ("../escape.pem", "/tmp/escape.pem", "certs/../escape.pem"):
         result = shell.run(f"issue-cert --cn a.lab --out {out}")

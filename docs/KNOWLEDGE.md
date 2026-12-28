@@ -1,6 +1,6 @@
 # 知识手册
 
-这份手册把二十四关里遇到的机制串成一条线。每一节都给出「怎么亲眼看到它」的命令。
+这份手册把三十三关里遇到的机制串成一条线。每一节都给出「怎么亲眼看到它」的命令。
 
 ## 1. DNS：名字是怎么变成地址的
 
@@ -19,7 +19,7 @@
 ```bash
 dig @127.0.0.1 -p 5353 app.lab A          # 直接问权威，绕过缓存
 dig @127.0.0.1 -p 5353 app.lab A +noall +answer   # 只看应答
-curl --resolve app.lab:8082:127.0.0.1 http://app.lab:8082/   # 手动指定 IP
+curl --resolve app.lab:18082:127.0.0.1 http://app.lab:18082/   # 手动指定 IP
 ```
 
 `--resolve` 的格式是 `域名:端口:IP`，可以写多条。它跳过 DNS，但**不改变 Host 头**。
@@ -135,7 +135,7 @@ openssl x509 -in certs/beta.pem -noout -subject -dates -ext subjectAltName
 
 # HTTP
 curl -v -H 'Host: api.lab' http://127.0.0.1:8085/
-curl --resolve app.lab:8082:127.0.0.1 http://app.lab:8082/
+curl --resolve app.lab:18082:127.0.0.1 http://app.lab:18082/
 curl -s -o /dev/null -w '%{http_code} %{time_total}\n' http://127.0.0.1:8093/
 
 # 端口

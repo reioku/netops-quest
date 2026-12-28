@@ -19,7 +19,33 @@ class PythonBackend:
     def __init__(self) -> None:
         self.process = None
 
+    @property
+    def errors(self) -> list[str]:
+        return list(getattr(self.process, "errors", []) or [])
+
+    @staticmethod
+    def _check_expected_dead_ports(level: dict) -> None:
+        """预检「期望不可达」的探测目标，避免宿主程序占端口导致关卡永远无解。"""
+        import socket
+
+        for probe in (level.get("success") or {}).get("probes") or []:
+            if probe.get("kind") != "tcp" or not probe.get("expect_connect_fail"):
+                continue
+            host, port = probe.get("connect_ip"), probe.get("port")
+            if not host or not port:
+                continue
+            try:
+                with socket.create_connection((host, int(port)), timeout=0.3):
+                    pass
+            except OSError:
+                continue
+            raise RuntimeError(
+                f"端口冲突：{host}:{port} 已被本机其它程序监听，而本关要求它不可达；"
+                f"请关闭占用该端口的程序后重试（netstat -ano | findstr :{port}）"
+            )
+
     def start(self, level: dict, workspace: Path) -> dict:
+        self._check_expected_dead_ports(level)
         from game.lab.edge import LabProcess
 
         self.stop()
@@ -64,6 +90,10 @@ class DockerBackend:
     def __init__(self) -> None:
         self.project = ""
         self.workspace = None
+
+    @property
+    def errors(self) -> list[str]:
+        return []
 
     def _compose(self, *args: str, timeout: float = 120.0) -> subprocess.CompletedProcess:
         cmd = ["docker", "compose", "-p", self.project,

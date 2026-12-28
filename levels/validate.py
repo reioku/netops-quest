@@ -71,15 +71,21 @@ def validate_level(path: Path) -> list[str]:
 
 
 def _manual(level: dict) -> list[str]:
+    """无 jsonschema 时的最小回退校验（与 REQUIRED_PROBE_FIELDS 保持一致）。"""
     errors = []
     if not level.get("workspace"):
-        errors.append(f"{path}: 必须提供 workspace（玩家初始文件）")
+        errors.append("必须提供 workspace（玩家初始文件）")
     for key in ("id", "title", "story", "topology", "faults", "success", "hints", "debrief"):
         if key not in level:
             errors.append(f"缺少字段 {key}")
-    for probe in (level.get("success") or {}).get("probes", []):
-        if probe.get("kind") not in ("tcp", "http", "https", "dns"):
-            errors.append(f"未知探针类型: {probe.get('kind')}")
+    for i, probe in enumerate((level.get("success") or {}).get("probes", [])):
+        kind = probe.get("kind")
+        if kind not in REQUIRED_PROBE_FIELDS:
+            errors.append(f"未知探针类型: {kind}")
+            continue
+        missing = REQUIRED_PROBE_FIELDS[kind] - set(probe)
+        if missing:
+            errors.append(f"探针 #{i} ({probe.get('name')}) 缺少字段 {sorted(missing)}")
     return errors
 
 

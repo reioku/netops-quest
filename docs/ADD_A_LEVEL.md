@@ -2,11 +2,13 @@
 
 加关卡**不需要改引擎**。五步：
 
-## 1. 建目录
+## 1. 建关卡目录
 
 ```bash
-mkdir -p levels/06-connect-tunnel/files
+mkdir -p levels/06-connect-tunnel
 ```
+
+每关只有一个 `level.yaml`；玩家的初始文件直接内联在 `workspace` 字段里，不再使用 `files/` 目录。
 
 ## 2. 写 level.yaml
 
@@ -33,28 +35,27 @@ mkdir -p levels/06-connect-tunnel/files
 - { name: upstream-down, kind: tcp, connect_ip: 127.0.0.1, port: 8099, expect_connect_fail: true }
 ```
 
-## 3. 准备玩家 workspace 的初始内容
+## 3. 在 `level.yaml` 中内联 workspace 初始文件
 
-`files/` 会被整份复制进玩家的 workspace。至少包含：
+`workspace` 是一个「相对路径 → 文件内容」的映射，启动时逐项写进玩家的 workspace：
 
-- `lab.yaml`：回退模式的实验配置（把故障写在这里）；
-- `sites/<name>/index.html`：站点内容（body 里的标记要和探针 `expect_body` 对得上）。
-
-需要证书就复用 `certs/`（仓库自带私有 CA 与 alpha/beta/wildcard 三张证书），或在关卡里让玩家自己 `issue-cert`。
-
-## 4. 需要容器网络就加 Docker 模板
-
-`labs/<id>/template/` 会被复制进 workspace，结构参考现有关卡：
-
-```
-template/
-├── docker-compose.yml   # 服务、端口、网络（10.66.0.0/24）
-├── nginx/nginx.conf     # 初始故障配置
-├── dns/Corefile         # 需要实验 DNS 时
-└── backup/nginx.conf    # 需要上游时
+```yaml
+workspace:
+  lab.yaml: |
+    edge:
+      http:
+        listen: "127.0.0.1:8086"
+        vhosts: { ... }
+  sites/alpha/index.html: "ALPHA\n"
 ```
 
-只能从实验网内访问的目标（黑洞 IP、CoreDNS），在探针上加 `docker: { in_lab: true, ... }` 覆盖。
+至少包含 `lab.yaml`（回退模式的实验配置，把故障写在这里）和站点文件（body 里的标记要和探针 `expect_body` 对得上）。
+私有 CA 与示例证书由 `scripts/ensure_certs.py` 生成后自动复制到 workspace 的 `certs/`，也可让玩家用 `issue-cert` 自己签发。
+
+## 4. Docker 模式目前仅覆盖 01–05 关
+
+Docker 模板不是 `labs/<id>/template/` 目录，而是由 `game/lab/docker_templates.py` 的 `_levelNN()` 按需生成到 `var/templates/<level_id>/`。
+新关默认走纯 Python 回退模式；若确实要支持 Docker，在 `docker_templates.py` 的 `builders` 中注册一个生成函数，并在探针上加 `docker: { in_lab: true, ... }` 覆盖只能从实验网内访问的目标（黑洞 IP、CoreDNS）。
 
 ## 5. 验证
 
@@ -81,6 +82,7 @@ def test_level6_fix_passes_and_break_fails(backend):
 ## 检查清单
 
 - [ ] `python levels/validate.py` 通过
+- [ ] 已在 `scripts/dev_smoke_all.py` 补「修复前失败 → 修复后通过」用例
 - [ ] 修复前判定为失败（否则关卡等于白送）
 - [ ] 修复后判定为通过
 - [ ] 故意改坏 → 失败；改回 → 通过

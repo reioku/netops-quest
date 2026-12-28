@@ -23,12 +23,12 @@ python -m pip install -r requirements.txt
 **`docker compose up` 失败**
 常见原因：
 
-- 端口被占用：`8081/8082/8083/8084/8085/8443/8444/5353/5354/5355` 中某个被别的程序占了。关掉占用进程，或改 `game/lab/docker_templates.py` 里的端口映射。
+- 端口被占用：`8081/18082/8083/8084/8085/8443/8444/5353/5354/5355` 中某个被别的程序占了。关掉占用进程，或改 `game/lab/docker_templates.py` 里的端口映射。
 - 首次构建镜像需要联网（`pip install cryptography`、`apk add`）。网络受限时会失败，此时回退模式仍可玩。
 - Windows 上 Docker Desktop 未启动或 WSL2 后端异常。
 
 **只有 01–05 关有 Docker 模式？**
-是的。06–10 关自动使用纯 Python 回退模式，这是有意的：进阶关的机制（CONNECT 隧道、限流、超时）在回退模式里表达得更直接。
+是的。06–33 关自动使用纯 Python 回退模式，这是有意的：进阶关的机制（CONNECT 隧道、限流、超时）在回退模式里表达得更直接。
 
 ## 实验环境相关
 
@@ -67,7 +67,7 @@ python -m pip install -r requirements.txt
 **想确认判定不是假通过**
 ```bash
 python -m pytest                      # 双向用例：修复前必失败、修复后必通过
-python scripts/dev_smoke_all.py       # 二十四关冒烟
+python scripts/dev_smoke_all.py       # 三十三关冒烟
 ```
 
 ## 其他

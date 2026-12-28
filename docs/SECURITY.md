@@ -10,8 +10,9 @@
 | 非本机绑定需显式放行 | `game/__main__.py` (`--allow-remote`) | `--host 0.0.0.0` 会直接退出并提示风险；加 `--allow-remote` 才启动并打印警告 |
 | WebSocket Origin 校验 | `game/api.py` (`/ws/terminal`) | 非本机页面的跨站 WebSocket 升级在握手前以 `1008` 拒绝；无 Origin 的本地脚本客户端不受影响 |
 | 工作区路径防护 | `game/state.py` (`_safe_target`) | 拒绝绝对路径、`..` 穿越和指向工作区外的符号链接；用于关卡初始文件写入、文件读写接口 |
-| 终端白名单与脚本路径校验 | `game/shell.py` | `python` 只运行 workspace 内 `.py`，禁止 `-c`/`-m`；路径越界被拦截 |
-| 持续集成 | `.github/workflows/ci.yml` | 每次 push / PR 运行关卡校验与 pytest |
+| 终端白名单与脚本路径校验 | `game/shell.py` | `python` 只运行 workspace 内 `.py`，禁止 `-c`/`-m`；`issue-cert --out` 与文件接口共用 `_safe_target` 防越界 |
+| 外部端口冲突预检 | `game/lab/backend.py` | 若「期望不可达」的探测目标已被宿主程序监听，直接报明确端口冲突，避免关卡无解 |
+| 持续集成 | `.github/workflows/ci.yml` | Ubuntu + Windows 矩阵：关卡校验、pytest 与 33 关双向冒烟 |
 
 ## 明确存在、尚未消除的风险
 
@@ -21,6 +22,8 @@
 4. **Docker 模式也不是强隔离**。当前 compose 模板（`game/lab/docker_templates.py`）未使用 `privileged`、未挂载 `docker.sock`、静态配置只读挂载、独立 bridge 网络；但 `tools` 容器把整个工作区以读写方式挂载到 `/lab`，且镜像以默认用户运行。容器资源配额（CPU/内存/PID）、出站网络限制与 seccomp/AppArmor 策略尚未配置。
 5. **镜像与依赖可重复性**。本地镜像标签为 `netops-quest-{tools,judge}:latest`；基础镜像部分固定版本（如 `nginx:1.27-alpine`、`coredns/coredns:1.11.3`），依赖使用范围约束而非锁文件。
 6. **模拟与真实行为的区别**。29–33 关的反序列化与命令执行为确定性模拟，不会真的执行玩家提交的 payload；纯 Python 回退模式没有独立容器网络，DNS/TLS 行为与 Docker 模式不同。
+7. **关卡答案在前端可见**。`GET /api/levels` 与 `/api/session/status` 会返回完整关卡对象（含第 3 条「答案：」提示与初始文件）。这是单人学习游戏的防作弊取舍：若隐藏需同时调整 `web/app.js` 的提示展示逻辑，本次未改前端。
+8. **前端 HTML 拼接未统一转义**。`web/app.js` 中少量 `innerHTML` 直接拼入关卡文本与探针 `reason`（可能含响应体片段）；内容来自本地仓库与本地实验服务，风险以自 XSS 为主，公开部署前应补 `escapeHtml`。
 
 ## 部署建议
 

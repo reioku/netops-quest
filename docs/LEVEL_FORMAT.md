@@ -34,7 +34,7 @@ faults:                      # 初始注入的故障，界面上展示
 success:                     # 程序化通关判据：全部探针通过 = 过关
   probes:
     - name: alpha-by-host
-      kind: http             # tcp | http | https | dns
+      kind: http             # tcp | http | https | dns | connect | script
       host: alpha.lab        # 请求头里的 Host
       port: 8081
       connect_ip: 127.0.0.1  # 省略时默认 127.0.0.1
@@ -81,6 +81,7 @@ workspace:                   # 玩家 workspace 的初始文件（相对路径 �
 | `https` | `host`、`port`、`sni` | `expect_tls_verify`、`ca`、`expect_cert_cn`、`expect_cert_san`、`expect_status`、`expect_body` |
 | `dns` | `host`、`port` | `expect_answers`、`expect_answer_count`、`expect_ttl_max` |
 | `connect` | `target`、`port` | `expect_status`、`expect_body`（代理返回 200 建隧道后，在隧道里发 HTTP） |
+| `script` | `run` | 在 workspace 内执行指定脚本，按输出/副作用判定 |
 
 `repeat` 用于验证限流/突发行为：连续请求 N 次，**全部**满足 `expect_status` 才算通过。
 `expect_ttl_max` 用于验证 DNS 缓存行为：记录改对了但 TTL 太长，仍然判失败。
@@ -93,7 +94,7 @@ workspace:                   # 玩家 workspace 的初始文件（相对路径 �
 - name: blackhole-really-unreachable
   kind: tcp
   connect_ip: 127.0.0.2       # 回退模式
-  port: 8082
+  port: 18082
   expect_connect_fail: true
   docker: { connect_ip: "10.66.0.250", port: 80, in_lab: true }
 ```

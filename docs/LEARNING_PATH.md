@@ -32,6 +32,11 @@
 | 26 AI Agent 改坏了配置 | 对错混合变更 | 按证据回滚、双向验证 | 自动化变更事故 |
 | 27 MCP 暴露危险工具 | 无鉴权 + exec | 工具白名单、最小权限 | AI 工具链远程执行 |
 | 28 抓取器 SSRF | 无主机白名单 | 允许列表、解析后校验 | AI 应用打内网 |
+| 29 订单导入的旧格式 | pickle 反序列化开关打开 | 关闭不安全反序列化、改用安全格式 | 反序列化 RCE |
+| 30 后台转账不需要确认 | CSRF 校验关闭、Cookie 无 SameSite | 开启 CSRF Token 与 SameSite | 跨站请求伪造 |
+| 31 不需要签名也能当管理员 | JWT 接受 `alg=none` | 强制校验签名算法与密钥 | 令牌伪造绕过 |
+| 32 登录框里的引号 | SQL 拼接查询 | 使用参数化查询 | SQL 注入登录绕过 |
+| 33 诊断工具的目标参数 | 命令拼接执行 | 参数白名单 / 安全执行模式 | 命令注入 RCE |
 
 ## 建议玩法
 
@@ -60,6 +65,7 @@
 - 20–23 测绘类：幽灵 NS、AXFR、Cookie 属性、僵尸端点（见 ASSESSMENT.md）
 - 24 流量分析：TCP 重组基准与解析器自测（见 TRAFFIC_ANALYSIS.md）
 - 25–28 AI 安全：网关鉴权、Agent 变更审计、MCP 工具暴露、SSRF（见 AI_SECURITY.md）
+- 29–33 业务攻防：反序列化、CSRF、JWT alg=none、SQL 注入、命令注入（见 VULNERABILITIES.md）
 
 每一类漏洞对应的真实事故与参考链接见 [VULNERABILITIES.md](VULNERABILITIES.md)。
 

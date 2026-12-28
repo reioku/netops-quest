@@ -79,14 +79,11 @@
 | 关 | 机制 | 后端 |
 |---|---|---|
 | 01–05 | Host 分流 / DNS 黑洞 / SNI / SAN / 反代上游 | Docker 或 Python |
-| 06–10 | CONNECT 隧道、端口占用、DNS TTL、代理超时、限流 | Docker 或 Python |
-| 11–16 | ACL 绕过、Host 注入、路径穿越、CORS、悬空 CNAME、证书过期 | Docker 或 Python |
-| 17–19 | 目标级丢弃（中间盒）、换出口、跨 AP 策略不一致 | Docker 或 Python |
-| 20–28 | 幽灵 NS、AXFR、Cookie 属性、僵尸 TLS、PCAP 解析、AI 网关、变更审计、MCP 鉴权、SSRF 防护 | Docker 或 Python |
-| 29–33 | 反序列化 RCE、CSRF、JWT alg=none、SQL 注入、命令注入 | Docker 或 Python |
+| 06–33 | CONNECT 隧道、端口占用、DNS/代理/安全/测绘/AI 安全/业务攻防 | 仅 Python 回退模式 |
 
 ## 已知限制 / TODO
 
 - 多人、排行榜、关卡编辑器、录屏回放：不做（记在 README 的不做清单）。
 - 受限 shell 只做白名单 + 路径防手滑，不是安全边界。
+- Docker 模板目前仅覆盖 01–05 关；06–33 关自动使用纯 Python 回退模式。
 - 回退模式的浏览器体验弱于 Docker 模式，这是有意的降级。

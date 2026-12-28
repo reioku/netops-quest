@@ -488,6 +488,7 @@ def _finish(spec: dict, checks: list[dict], evidence: dict, connect_ip: str,
         elif f["check"] == "tls_verify":
             reason = f"证书校验未通过：{evidence.get('tls_error')}"
         elif f["check"] in ("cert_cn", "cert_san_contains"):
+            cert = evidence.get("cert") or {}
             reason = (f"拿到的证书 CN={cert.get('subject_cn')!r} SAN={cert.get('san')}，"
                       f"不包含期望的 {f['expected']!r}")
         elif f["check"] == "no_response":

@@ -202,7 +202,7 @@ def put_file(req: FileRequest):
 def reload():
     s = _require_session()
     output = s.backend.reload(s.workspace)
-    s.errors = list(getattr(s.backend.process, "errors", []) or [])
+    s.errors = list(getattr(s.backend, "errors", []) or [])
     return {"output": output, "errors": s.errors}
 
 

@@ -27,7 +27,7 @@ HELP = """可用命令（真实网络工具，不是模拟输出）：
   ls / cat <文件>           查看 workspace
   help                      本说明
 提示：回退模式下 curl 需要用 --resolve 指定 IP，例如
-  curl --resolve app.lab:8082:127.0.0.1 http://app.lab:8082/
+  curl --resolve app.lab:18082:127.0.0.1 http://app.lab:18082/
 """
 
 
@@ -182,8 +182,10 @@ class Shell:
             return "用法: issue-cert --cn <名字> --san <名字> [--san ...] --out certs/xxx.pem"
         if not sans:
             sans = [cn]
-        cert = self.workspace / out
+        from game import state
+        cert = state._safe_target(self.workspace, out)
         key = cert.with_name(cert.stem + "-key.pem")
+        cert.parent.mkdir(parents=True, exist_ok=True)
         issue_leaf(cn, sans, cert, key)
         return (f"已签发证书: {out}\n  CN={cn} SAN={sans}\n"
                 f"  由实验 CA 签发，可被 certs/lab-ca.pem 校验")

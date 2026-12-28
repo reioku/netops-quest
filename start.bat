@@ -5,12 +5,12 @@ title NetOps Quest - Lab Server
 
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 if not exist "%VENV_PY%" (
-    echo [INFO] Local .venv not found, will use system Python 3.12 ^(64-bit^).
+    echo [INFO] Local .venv not found, will use system Python 3.12+ ^(64-bit^).
     set "VENV_PY="
-    where py >nul 2>nul
+    call :findpy
     if errorlevel 1 (
-        echo [ERROR] Python 3.12 ^(64-bit^) is required but not found.
-        echo         Install 64-bit Python 3.12 or run scripts\setup_env.ps1 first.
+        echo [ERROR] Python 3.12+ ^(64-bit^) is required but not found.
+        echo         Install 64-bit Python 3.12+ or run scripts\setup_env.ps1 first.
         pause
         exit /b 1
     )
@@ -42,10 +42,20 @@ if not "%RC%"=="0" (
 )
 endlocal & exit /b %RC%
 
+:findpy
+for %%V in (3.13 3.12 3) do (
+    py -%%V -c "import sys; assert sys.version_info >= (3, 12) and sys.maxsize > 2**32" >nul 2>nul
+    if not errorlevel 1 (
+        set "SYS_PY=py -%%V"
+        exit /b 0
+    )
+)
+exit /b 1
+
 :runpy
 if defined VENV_PY (
     "%VENV_PY%" %*
 ) else (
-    py -3.12 %*
+    %SYS_PY% %*
 )
 exit /b %ERRORLEVEL%

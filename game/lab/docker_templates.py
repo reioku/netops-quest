@@ -1,7 +1,7 @@
 """Docker 实验模板（按需生成到 var/templates/<level_id>/）。
 
 模板由代码生成而不是提交一堆配置文件：可复现、少文件、改一处全生效。
-只有 01–05 关提供 Docker 模式；06–10 关自动使用纯 Python 回退模式。
+只有 01–05 关提供 Docker 模式；06–33 关自动使用纯 Python 回退模式。
 """
 from __future__ import annotations
 
@@ -129,7 +129,7 @@ def _level01(tpl: Path) -> None:
 
 def _level02(tpl: Path) -> None:
     _write(tpl / "docker-compose.yml",
-          COMPOSE.format(published="127.0.0.1:8082:80",
+          COMPOSE.format(published="127.0.0.1:18082:80",
                          extra=DNS_SERVICE.format(dns_port=5353)))
     _write(tpl / "nginx/nginx.conf",
           NGINX_HEAD

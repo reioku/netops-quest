@@ -80,7 +80,7 @@ python -m pip install -r requirements.txt --prefer-binary
 | 10 429 与 retry-after | 限流太小，正常突发被 429 | 限流误伤 |
 | 11 后缀匹配的 ACL 绕过 | 相似域名穿过代理白名单 | 访问控制绕过 |
 | 12 Host 头能改掉重置链接 | 伪造 Host 窃取重置 token | 密码重置投毒 |
-| 13 alias 少了斜杠 | ../ 读走站点根目录外的文件 | 目录穿越（CVE-2017-7529 同类） |
+| 13 alias 少了斜杠 | ../ 读走站点根目录外的文件 | 目录穿越（nginx alias 配置错误类） |
 | 14 反射 Origin 的 CORS | 任意站点读取用户数据 | CORS 配置错误 |
 | 15 悬空的 CNAME | 记录指向已下线服务 | 子域接管 |
 | 16 证书过期了 | 证书到期导致服务不可用 | 证书续期事故 |
@@ -96,13 +96,13 @@ python -m pip install -r requirements.txt --prefer-binary
 | 26 AI Agent 改坏了配置 | 自动化变更对错混在一起 | 粗暴回滚扩大故障 |
 | 27 MCP 服务把危险工具也暴露了 | 无鉴权 + exec 工具 | AI 工具链远程执行风险 |
 | 28 抓取器能打内网（SSRF） | 无主机白名单 | AI 应用 SSRF |
-| 29 订单导入的旧格式 | pickle 反序列化 RCE | 反序列化 RCE（CVE-2025-55182 同类） |
-| 30 后台转账不需要确认 | CSRF + Cookie 无 SameSite | CSRF（CVE-2026-56662 同类） |
-| 31 不需要签名也能当管理员 | JWT alg=none 绕过 | 会话令牌伪造（CVE-2023-4966 同类） |
+| 29 订单导入的旧格式 | pickle 反序列化 RCE | 反序列化 RCE（与 CVE-2025-55182 同属反序列化类，协议不同） |
+| 30 后台转账不需要确认 | CSRF + Cookie 无 SameSite | CSRF（跨站请求伪造） |
+| 31 不需要签名也能当管理员 | JWT alg=none 绕过 | JWT alg=none 令牌伪造 |
 | 32 登录框里的引号 | SQL 注入登录绕过 | SQL 注入（CVE-2023-34362 同类） |
 | 33 诊断工具的目标参数 | 命令注入 RCE | 命令注入（CVE-2024-3400 同类） |
 
-每关都有：3 级提示（最后一条给答案，扣星）、真实证据摘录、知识点卡片、可导出的 markdown 复盘。计分看用时、提示次数、尝试次数，三星评定。
+每关都有：3 级提示（最后一条给答案，扣星）、真实证据摘录、知识点卡片、可导出的 markdown 复盘。计分看提示次数与尝试次数（用时仅记录在证据里，不参与星级），三星评定。
 
 29–33 关是**业务攻防关**：模拟商城、支付后台、云盘、CRM、网关五套业务，
 HTTP 方法、请求头、Cookie、状态码全部真实。漏洞与修复由实验配置驱动，
@@ -161,4 +161,4 @@ archives/          原始发布压缩包与扩展包安装说明（不纳入版�
 
 ## 许可证
 
-MIT
+MIT（见 [LICENSE](LICENSE)）。前端内置的 [xterm.js](https://xtermjs.org/) 依其 MIT 许可分发，声明见 `web/vendor/xterm/LICENSE`。

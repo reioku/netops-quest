@@ -369,7 +369,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
     def _ai_gateway(self, vh: dict, head: bool) -> None:
@@ -491,7 +491,7 @@ class _Handler(BaseHTTPRequestHandler):
               extra: dict | None = None) -> None:
         try:
             self._send_inner(status, body, ctype, head, extra)
-        except (BrokenPipeError, ConnectionResetError):
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
             pass
 
     def _send_inner(self, status: int, body: bytes, ctype: str, head: bool = False,

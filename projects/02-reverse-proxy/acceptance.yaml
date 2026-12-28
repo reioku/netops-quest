@@ -1,0 +1,32 @@
+id: P2
+title: 自己实现一个反向代理
+probes:
+  - name: alpha-vhost
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5391
+    host: alpha.project.lab
+    expect_status: 200
+    expect_body: "ALPHA"
+  - name: beta-vhost
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5391
+    host: beta.project.lab
+    expect_status: 200
+    expect_body: "BETA"
+  - name: unknown-host-404
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5391
+    host: unknown.project.lab
+    expect_status: 404
+  - name: slow-upstream-not-504
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5391
+    host: alpha.project.lab
+    path: /slow
+    timeout: 8
+    expect_status: 200
+# 注：部分内容可能由AI生成

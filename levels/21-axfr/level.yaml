@@ -1,0 +1,63 @@
+id: 21-axfr
+title: 区域传送必须拒绝
+story: >
+  一次资产测绘里，你对权威发了一个 AXFR，它把整份区域数据都倒给了你——
+  包括内部主机名。这不是"信息很全"，这是配置错误。把区域传送关掉。
+topology:
+  summary: 权威 DNS 的 AXFR 对任意客户端开放，等于把整份区域清单送出去。
+  nodes:
+    - { id: dns, label: "权威 DNS", ip: "127.0.0.1:5362" }
+    - { id: zone, label: "lab 区域", ip: "含内部记录" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8123:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: axfr-open
+    desc: "dns.axfr_allowed = true，任何客户端都能通过 TCP AXFR 拿到整份区域数据。"
+success:
+  probes:
+    - name: axfr-must-be-refused
+      kind: dns
+      host: lab
+      port: 5362
+      expect_axfr: refused
+    - name: normal-a-still-works
+      kind: dns
+      host: app.lab
+      port: 5362
+      expect_answers: ["127.0.0.1"]
+hints:
+  - "AXFR 走 TCP。用 python 或 dig +tcp 发一次 type=AXFR 的查询，看是 REFUSED 还是整份区域。"
+  - "区域传送只应在对端从属服务器之间、按 ACL 放行；对任意客户端开放等于泄露内部资产清单。"
+  - "答案：把 dns.axfr_allowed 改成 false，reload。"
+debrief:
+  concepts:
+    - "AXFR（区域传送）用于主从同步，必须按来源 ACL 限制。"
+    - "对任意客户端开放 AXFR，会把内部主机名、子域关系一次性泄露。"
+    - "判定要看 rcode：REFUSED 才是正确行为，而不是「能返回数据」。"
+  questions:
+    - "为什么 AXFR 用 TCP 而不是 UDP？"
+    - "如果业务确实需要区域传送，应该怎么配置来源限制？"
+  incident: "权威 DNS 开放 AXFR，导致内部资产清单可被任意拉取（资产测绘常见发现）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5362"
+      # 故障：区域传送对所有人开放
+      axfr_allowed: true
+      records:
+        lab: { ns: ["dns1.lab"], ips: ["127.0.0.1"] }
+        app.lab: ["127.0.0.1"]
+        internal.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8123"
+        vhosts:
+          app: { server_names: [app.lab], root: sites/app }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>zone transfer demo</p></body></html>
+# 注：部分内容可能由AI生成

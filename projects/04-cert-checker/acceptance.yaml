@@ -1,0 +1,19 @@
+id: P4
+title: 批量证书检查器
+probes:
+  - name: expired-cert-detected
+    kind: script
+    run:
+      - ["python", "certcheck.py", "--cert", "certs/expired.pem", "--host", "expired.lab"]
+    expect_json: { subject_cn: "expired.lab", expired: true, hostname_ok: true }
+  - name: wildcard-covers-one-level
+    kind: script
+    run:
+      - ["python", "certcheck.py", "--cert", "certs/wildcard.pem", "--host", "a.lab.local"]
+    expect_json: { hostname_ok: true }
+  - name: hostname-mismatch-detected
+    kind: script
+    run:
+      - ["python", "certcheck.py", "--cert", "certs/alpha.pem", "--host", "beta.lab"]
+    expect_json: { hostname_ok: false }
+# 注：部分内容可能由AI生成

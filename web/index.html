@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>NetOps Quest · 运维闯关</title>
+  <link rel="stylesheet" href="vendor/xterm/xterm.css" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header>
+    <div class="brand">NetOps Quest <span class="sub">运维闯关 · 真环境 · 真请求 · 真判定</span></div>
+    <div class="toolbar">
+      <select id="level-select" title="选择关卡"></select>
+      <button id="btn-start" class="primary">开始 / 重开本关</button>
+      <button id="btn-reset">重置环境</button>
+      <button id="btn-browser">在隔离浏览器打开</button>
+      <button id="btn-export">导出复盘</button>
+      <span id="backend-badge" class="badge">未开始</span>
+    </div>
+  </header>
+
+  <main>
+    <aside class="left">
+      <section class="card" id="brief">
+        <h2>简报</h2>
+        <p class="muted">先选一关，点「开始」。</p>
+      </section>
+      <section class="card" id="topology">
+        <h2>拓扑</h2>
+        <p class="muted">—</p>
+      </section>
+      <section class="card">
+        <h2>提示 <span id="hint-count" class="tag">0/3</span></h2>
+        <button id="btn-hint" class="ghost">要一条提示（扣星）</button>
+        <ol id="hints"></ol>
+      </section>
+    </aside>
+
+    <section class="center">
+      <div class="card term-card">
+        <div class="term-head">
+          <span>实验终端</span>
+          <span class="muted" id="elapsed">00:00</span>
+          <button id="btn-verify" class="primary">验证（发真实请求）</button>
+        </div>
+        <div id="terminal"></div>
+      </div>
+    </section>
+
+    <aside class="right">
+      <section class="card">
+        <h2>验证结果</h2>
+        <div id="result"><p class="muted">还没验证。修完再点。</p></div>
+      </section>
+      <section class="card">
+        <h2>实验配置 <span class="muted">保存后需 reload</span></h2>
+        <div id="file-list" class="files"></div>
+        <textarea id="editor" spellcheck="false" placeholder="选择左侧文件"></textarea>
+        <div class="row">
+          <button id="btn-save">保存</button>
+          <button id="btn-reload">reload 配置</button>
+        </div>
+        <p id="save-msg" class="muted"></p>
+      </section>
+    </aside>
+  </main>
+
+  <script src="vendor/xterm/xterm.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
+<!-- 注：部分内容可能由AI生成 -->

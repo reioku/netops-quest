@@ -1,0 +1,2389 @@
+[
+  {
+    "id": "01-host-vhost",
+    "title": "一个 IP，两个站",
+    "story": "同事把 alpha 和 beta 两个站点塞进了同一台 nginx，只申请了一个 IP。 现在有人反馈\"打开 beta 看到的是 alpha\"，而老板的三分钟内要看到两个站都正常。",
+    "topology": {
+      "summary": "一台 nginx，一个 127.0.0.1:8081，靠 Host 头分流两个虚拟主机。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "nginx (HTTP :8081)",
+          "ip": "127.0.0.1:8081"
+        },
+        {
+          "id": "alpha",
+          "label": "站点 alpha",
+          "ip": "vhost alpha.lab"
+        },
+        {
+          "id": "beta",
+          "label": "站点 beta",
+          "ip": "vhost beta.lab"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "default-swallow",
+        "desc": "nginx 的 default_server 指向 alpha：任何未知 Host（包括 beta）都会被 alpha 吞掉。"
+      }
+    ],
+    "hints": [
+      "先用 curl -v http://127.0.0.1:8081/ 看看：不带 Host 时默认给了你哪个站？再对比 curl -v -H 'Host: beta.lab' http://127.0.0.1:8081/",
+      "看 workspace 里的 lab.yaml：edge.http.vhosts 和 default_vhost。默认站点应该兜住未知 Host，而不是替 beta 回答。",
+      "答案：把 default_vhost 改成 null（未知 Host 返回 404），并确认 beta 的 server_names 里是 beta.lab。改完执行 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "HTTP/1.1 一个 IP 可以承载无数站点，靠的是请求头里的 Host。",
+        "Nginx 按 server_name 精确匹配；都不中就落到 default_server（第一个 server 块）。",
+        "陷阱：默认站点会吞掉所有未知 Host，让配置错误看起来像'串站'。"
+      ],
+      "questions": [
+        "为什么浏览器地址栏里的域名会变成 Host 头？中间经过了几层？",
+        "如果有人直接用 IP 访问，nginx 会回哪个站？这一定是 bug 吗？"
+      ],
+      "incident": "共享主机/默认站点吞流量：上线新域名忘了配 server_name，流量被默认站接走。"
+    },
+    "probes": [
+      {
+        "name": "alpha-by-host",
+        "kind": "http",
+        "host": "alpha.lab",
+        "port": 8081,
+        "expect_status": 200,
+        "expect_body": "ALPHA"
+      },
+      {
+        "name": "beta-by-host",
+        "kind": "http",
+        "host": "beta.lab",
+        "port": 8081,
+        "expect_status": 200,
+        "expect_body": "BETA"
+      },
+      {
+        "name": "unknown-host-is-rejected",
+        "kind": "http",
+        "host": "unknown.lab",
+        "port": 8081,
+        "expect_status": 404
+      }
+    ],
+    "source": "levels/01-host-vhost/level.yaml"
+  },
+  {
+    "id": "02-dns-blackhole",
+    "title": "DNS 轮询里的黑洞 IP",
+    "story": "app.lab 配了两条 A 记录做轮询。用户说\"有时候打不开，刷新一下又好了\"。 你要解释为什么时好时坏，并且让客户端稳定访问——不许改宿主 DNS。",
+    "topology": {
+      "summary": "实验DNS返回两个A记录，其中 127.0.0.2 是黑洞（没有服务）。",
+      "nodes": [
+        {
+          "id": "dns",
+          "label": "实验 DNS 127.0.0.1:5353",
+          "ip": "127.0.0.1:5353"
+        },
+        {
+          "id": "good",
+          "label": "好节点 127.0.0.1:8082",
+          "ip": "127.0.0.1:8082"
+        },
+        {
+          "id": "blackhole",
+          "label": "黑洞 127.0.0.2:8082",
+          "ip": "127.0.0.2:8082"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "blackhole-a-record",
+        "desc": "app.lab 的两条 A 记录里，127.0.0.2 上没有任何服务。"
+      }
+    ],
+    "hints": [
+      "先 dig @127.0.0.1 -p 5353 app.lab，看看返回几条 A 记录。再分别用 curl --resolve app.lab:8082:127.0.0.1 和 :127.0.0.2 各试一次。",
+      "两条 A 记录 → 客户端每次解析可能拿到不同 IP → 一个通一个不通 → 表现为'时好时坏'。这是 DNS 轮询，不是负载均衡。",
+      "答案：编辑 lab.yaml，把 dns.records.app.lab 里的 127.0.0.2 摘掉（只留好节点），再 reload。--resolve/hosts 只是排查手段，不是修复。"
+    ],
+    "debrief": {
+      "concepts": [
+        "多条 A 记录 = 客户端自己挑一个，没有健康检查。",
+        "TTL 决定坏记录还会被缓存多久。",
+        "--resolve / hosts 覆盖只影响本机解析，是排查手段，不是修复。"
+      ],
+      "questions": [
+        "如果好节点也挂了，--resolve 还能救你吗？",
+        "为什么'刷新一下就好了'反而说明问题出在解析层？"
+      ],
+      "incident": "多 A 记录局部故障：一个节点下线但 DNS 没摘，用户随机失败。"
+    },
+    "probes": [
+      {
+        "name": "dns-only-good-a",
+        "kind": "dns",
+        "host": "app.lab",
+        "port": 5353,
+        "expect_answers": [
+          "127.0.0.1"
+        ],
+        "expect_answer_count": 1,
+        "docker": {
+          "connect_ip": "dns",
+          "port": 53,
+          "in_lab": true,
+          "expect_answers": [
+            "10.66.0.10"
+          ]
+        }
+      },
+      {
+        "name": "blackhole-really-unreachable",
+        "kind": "tcp",
+        "connect_ip": "127.0.0.2",
+        "port": 8082,
+        "expect_connect_fail": true,
+        "docker": {
+          "connect_ip": "10.66.0.250",
+          "port": 80,
+          "in_lab": true
+        }
+      },
+      {
+        "name": "pinned-good-ip-works",
+        "kind": "http",
+        "host": "app.lab",
+        "port": 8082,
+        "path": "/health",
+        "expect_status": 200,
+        "expect_body": "OK"
+      }
+    ],
+    "source": "levels/02-dns-blackhole/level.yaml"
+  },
+  {
+    "id": "03-sni-routing",
+    "title": "SNI 选证书",
+    "story": "同一个 443 端口要同时服务 alpha.lab 和 beta.lab。证书是两张自签证书， 现在浏览器访问 beta 报证书错误，访问 alpha 却正常。你要让两个域名都不报错。",
+    "topology": {
+      "summary": "一张 443 端口、两张证书，TLS 握手时客户端用 SNI 自报家门，服务端据此选证书。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "TLS :8443",
+          "ip": "127.0.0.1:8443"
+        },
+        {
+          "id": "alpha",
+          "label": "alpha.lab → certs/alpha",
+          "ip": "SNI alpha.lab"
+        },
+        {
+          "id": "beta",
+          "label": "beta.lab → ?",
+          "ip": "SNI beta.lab"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "beta-wrong-cert",
+        "desc": "SNI 路由表里 beta.lab 被配成了 alpha 的证书，域名与证书不匹配。"
+      }
+    ],
+    "hints": [
+      "openssl s_client -connect 127.0.0.1:8443 -servername beta.lab -CAfile certs/lab-ca.pem 看看拿到的是谁的证书。",
+      "SNI 是 ClientHello 里明文的 server_name，服务端在握手阶段就靠它选证书。看 workspace/lab.yaml 的 edge.https.sni 映射。",
+      "答案：把 beta.lab 的 cert/key 改成 certs/beta.pem 和 certs/beta-key.pem，然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "SNI 在 TLS ClientHello 里明文携带，握手前就决定用哪张证书。",
+        "Host 头是加密后应用层再说一次名字，两者可以不一致——这正是排错关键。",
+        "一个 IP 一个 443 可以服务成千上万个域名，全靠 SNI。"
+      ],
+      "questions": [
+        "如果客户端不发 SNI，服务端会回哪张证书？",
+        "SNI 和 Host 不一致时，浏览器最终按哪个校验证书？"
+      ],
+      "incident": "SNI 路由错配：新增域名忘了配证书映射，用户看到别的域名的证书。"
+    },
+    "probes": [
+      {
+        "name": "alpha-sni-ok",
+        "kind": "https",
+        "host": "alpha.lab",
+        "sni": "alpha.lab",
+        "port": 8443,
+        "ca": "certs/lab-ca.pem",
+        "expect_tls_verify": true,
+        "expect_cert_cn": "alpha.lab",
+        "expect_status": 200,
+        "expect_body": "ALPHA"
+      },
+      {
+        "name": "beta-sni-ok",
+        "kind": "https",
+        "host": "beta.lab",
+        "sni": "beta.lab",
+        "port": 8443,
+        "ca": "certs/lab-ca.pem",
+        "expect_tls_verify": true,
+        "expect_cert_cn": "beta.lab",
+        "expect_status": 200,
+        "expect_body": "BETA"
+      }
+    ],
+    "source": "levels/03-sni-routing/level.yaml"
+  },
+  {
+    "id": "04-cert-mismatch",
+    "title": "证书少写了一个 SAN",
+    "story": "你给 *.lab.local 签了张通配证书，上到 api.sub.lab.local 却报 ERR_CERT_COMMON_NAME_INVALID。通配符不是万能的——找出原因并重签一张能过的证书。",
+    "topology": {
+      "summary": "通配证书 *.lab.local 不匹配 api.sub.lab.local（三级域名），需要重签带正确 SAN 的证书。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "TLS :8444",
+          "ip": "127.0.0.1:8444"
+        },
+        {
+          "id": "wildcard",
+          "label": "*.lab.local（缺 api.sub）",
+          "ip": "certs/wildcard.pem"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "missing-san",
+        "desc": "通配证书只覆盖 *.lab.local，不覆盖 api.sub.lab.local，SAN 里也没有这个名字。"
+      }
+    ],
+    "hints": [
+      "openssl s_client -connect 127.0.0.1:8444 -servername api.sub.lab.local -CAfile certs/lab-ca.pem，看 Verify return code 和证书 SAN。",
+      "通配符 *.lab.local 只匹配一级子域，api.sub.lab.local 是两级。要么重签，要么换域名结构。",
+      "答案：执行 issue-cert --cn api.sub.lab.local --san api.sub.lab.local --out certs/api-sub.pem，再把 sni 映射指过去并 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "证书校验三件事：链可信、未过期、主机名匹配 SAN。",
+        "通配符只匹配一层标签，*.lab.local ≠ api.sub.lab.local。",
+        "自签证书浏览器一定报错，游戏里用私有 CA 校验来区分'链不可信'和'名字不匹配'。"
+      ],
+      "questions": [
+        "为什么 CN 已不再是浏览器校验域名的主要依据？",
+        "ERR_CERT_COMMON_NAME_INVALID 和 ERR_CERT_AUTHORITY_INVALID 分别对应哪一步失败？"
+      ],
+      "incident": "通配证书覆盖不足：新上线多级子域，证书 SAN 没加，全站红锁。"
+    },
+    "probes": [
+      {
+        "name": "api-verify-ok",
+        "kind": "https",
+        "host": "api.sub.lab.local",
+        "sni": "api.sub.lab.local",
+        "port": 8444,
+        "ca": "certs/lab-ca.pem",
+        "expect_tls_verify": true,
+        "expect_cert_san": "api.sub.lab.local",
+        "expect_status": 200,
+        "expect_body": "API"
+      }
+    ],
+    "source": "levels/04-cert-mismatch/level.yaml"
+  },
+  {
+    "id": "05-proxy-upstream",
+    "title": "反向代理按 Host 分流，上游挂了",
+    "story": "api.lab 走 nginx 反向代理转发到两个上游之一。用户报 502。 你要判断是\"上游挂了\"还是\"代理配错了\"，然后切到备用上游恢复服务。",
+    "topology": {
+      "summary": "nginx 按 Host 把 api.lab 转给 primary 上游（已宕机），backup 上游健康。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "反代 :8085",
+          "ip": "127.0.0.1:8085"
+        },
+        {
+          "id": "primary",
+          "label": "primary 上游（挂）",
+          "ip": "127.0.0.1:8090"
+        },
+        {
+          "id": "backup",
+          "label": "backup 上游（好）",
+          "ip": "127.0.0.1:8091"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "primary-upstream-down",
+        "desc": "primary 上游进程不存在（连接被拒绝），代理把 502 原样抛给用户。"
+      }
+    ],
+    "hints": [
+      "curl -v -H 'Host: api.lab' http://127.0.0.1:8085/ 看状态码；再 curl -v http://127.0.0.1:8091/ 直接打上游。",
+      "502 = 代理收到了请求但上游连不上/回错了。先分清是代理配置错（404/421）还是上游故障（502/504）。",
+      "答案：把 lab.yaml 里 edge.http.vhosts.api.proxy_to 从 primary 改成 backup，然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "反向代理代表服务端收请求，按 Host/路径分流到不同 upstream。",
+        "502/504 通常是上游问题，404/421 更可能是代理路由配错。",
+        "切备用上游是止血，根因仍要修 primary 并加健康检查。"
+      ],
+      "questions": [
+        "怎么用 curl 一次性区分'代理挂了'和'上游挂了'？",
+        "如果 backup 也挂了，反代应该返回什么？"
+      ],
+      "incident": "上游故障与路由误判：502 时先怀疑代理配置，实际是后端进程没了。"
+    },
+    "probes": [
+      {
+        "name": "api-via-backup",
+        "kind": "http",
+        "host": "api.lab",
+        "port": 8085,
+        "expect_status": 200,
+        "expect_body": "BACKUP-UPSTREAM"
+      },
+      {
+        "name": "primary-is-really-down",
+        "kind": "tcp",
+        "connect_ip": "127.0.0.1",
+        "port": 8090,
+        "expect_connect_fail": true,
+        "docker": {
+          "connect_ip": "10.66.0.250",
+          "port": 80,
+          "in_lab": true
+        }
+      },
+      {
+        "name": "unknown-host-still-404",
+        "kind": "http",
+        "host": "nope.lab",
+        "port": 8085,
+        "expect_status": 404
+      }
+    ],
+    "source": "levels/05-proxy-upstream/level.yaml"
+  },
+  {
+    "id": "06-connect-tunnel",
+    "title": "正向代理的 CONNECT 隧道",
+    "story": "办公网只允许通过正向代理出网。应用要通过 CONNECT 隧道访问 backend.lab:8087， 但代理的 ACL 是空的，所有 CONNECT 都被 403 拒绝。你要放行目标主机，让隧道真正建立。",
+    "topology": {
+      "summary": "客户端 → 正向代理(8086) → CONNECT 隧道 → backend.lab(8087)。",
+      "nodes": [
+        {
+          "id": "proxy",
+          "label": "正向代理 :8086",
+          "ip": "127.0.0.1:8086"
+        },
+        {
+          "id": "backend",
+          "label": "backend.lab",
+          "ip": "127.0.0.1:8087"
+        },
+        {
+          "id": "dns",
+          "label": "实验 DNS",
+          "ip": "127.0.0.1:5356"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "empty-connect-acl",
+        "desc": "forward_proxy.allow_connect 是空列表，任何 CONNECT 都会被 403 拒绝。"
+      }
+    ],
+    "hints": [
+      "先确认后端本身是好的：curl -v -H 'Host: backend.lab' http://127.0.0.1:8087/",
+      "CONNECT 是正向代理建隧道的动词：客户端先发 CONNECT host:port，代理回 200 后才开始转发字节。现在代理回的是什么？",
+      "答案：在 lab.yaml 的 forward_proxy.allow_connect 里加上 backend.lab，然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "正向代理代表客户端出网，CONNECT 用于建立 TCP 隧道（HTTPS 就是这么过的）。",
+        "反向代理代表服务端收请求；两者方向相反，排错时先分清你在哪一侧。",
+        "代理的 ACL 按 CONNECT 目标主机放行，空 ACL = 全拒。"
+      ],
+      "questions": [
+        "为什么 HTTPS 必须用 CONNECT，而不能让代理直接读请求行？",
+        "CONNECT 返回 200 之后，代理还能看到里面的内容吗？"
+      ],
+      "incident": "代理 ACL 漏配：新服务无法通过企业代理出网，应用层报 403 而不是超时。"
+    },
+    "probes": [
+      {
+        "name": "connect-tunnel-works",
+        "kind": "connect",
+        "connect_ip": "127.0.0.1",
+        "port": 8086,
+        "target": "backend.lab:8087",
+        "host": "backend.lab",
+        "expect_status": 200,
+        "expect_body": "BACKEND"
+      },
+      {
+        "name": "backend-directly-reachable",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8087,
+        "host": "backend.lab",
+        "expect_status": 200,
+        "expect_body": "BACKEND"
+      }
+    ],
+    "source": "levels/06-connect-tunnel/level.yaml"
+  },
+  {
+    "id": "07-port-conflict",
+    "title": "端口被谁占了",
+    "story": "edge 服务起不来，日志只说\"地址已被占用\"。机器上还有个没人敢动的遗留服务。 你不能杀它，只能让 edge 换个端口继续提供服务。",
+    "topology": {
+      "summary": "legacy 占着 8088，edge 必须改到 8089 才能启动。",
+      "nodes": [
+        {
+          "id": "legacy",
+          "label": "遗留服务 :8088",
+          "ip": "127.0.0.1:8088"
+        },
+        {
+          "id": "edge",
+          "label": "edge（起不来）",
+          "ip": "127.0.0.1:8088 → ?"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "edge-port-taken",
+        "desc": "edge 配置监听 8088，但 legacy 服务已经占着这个端口，edge 绑定失败。"
+      }
+    ],
+    "hints": [
+      "先 reload 一次，看实验服务返回的启动信息：哪个端口绑定失败了？",
+      "同一个端口同一时间只能被一个进程 bind（SO_REUSEADDR 也救不了监听冲突）。要么停掉占用者，要么换端口。",
+      "答案：把 lab.yaml 里 edge.http.listen 从 127.0.0.1:8088 改成 127.0.0.1:8089，然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "bind 冲突是启动期错误：服务根本没起来，而不是起来后报 5xx。",
+        "排错顺序：先看监听地址和端口，再看配置，最后才怀疑代码。",
+        "换端口是止血；长期要么下线遗留服务，要么把端口分配写进配置管理。"
+      ],
+      "questions": [
+        "为什么 curl 连 8089 会得到 connection refused，而不是超时？",
+        "如果占用端口的进程不能动，你有哪些办法让服务可用？"
+      ],
+      "incident": "端口冲突：新服务上线起不来，日志只有 address already in use。"
+    },
+    "probes": [
+      {
+        "name": "edge-serving-on-8089",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8089,
+        "host": "app.lab",
+        "expect_status": 200,
+        "expect_body": "APP"
+      },
+      {
+        "name": "legacy-still-on-8088",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8088,
+        "host": "app.lab",
+        "expect_status": 200,
+        "expect_body": "LEGACY"
+      }
+    ],
+    "source": "levels/07-port-conflict/level.yaml"
+  },
+  {
+    "id": "08-dns-ttl",
+    "title": "缓存与 TTL 的假象",
+    "story": "后端已经换到新地址，DNS 记录也改了，但用户还在打旧地址。 你发现旧记录的 TTL 是 300 秒——改对了也要等五分钟才生效。把记录改对，并把 TTL 降下来。",
+    "topology": {
+      "summary": "cache.lab 的旧记录指向 127.0.0.3（已下线）且 TTL 300 秒。",
+      "nodes": [
+        {
+          "id": "dns",
+          "label": "实验 DNS",
+          "ip": "127.0.0.1:5356"
+        },
+        {
+          "id": "old",
+          "label": "旧地址（已下线）",
+          "ip": "127.0.0.3"
+        },
+        {
+          "id": "live",
+          "label": "新地址",
+          "ip": "127.0.0.1:8095"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "stale-record-long-ttl",
+        "desc": "cache.lab 仍指向 127.0.0.3，且 TTL 300 秒，客户端会长时间缓存旧地址。"
+      }
+    ],
+    "hints": [
+      "dnsquery cache.lab --port 5356 看看返回的 IP 和 TTL；再用 curl --resolve cache.lab:8095:127.0.0.3 http://cache.lab:8095/ 打一次旧地址。",
+      "TTL 是「这条记录还能被缓存多久」。TTL 300 意味着改完记录，最坏还要 5 分钟才全局生效。",
+      "答案：把 dns.records.cache.lab 改成 { ips: [127.0.0.1], ttl: 30 }，然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "DNS 记录改了不等于用户立刻看到：中间还有 TTL 和各级缓存。",
+        "切换前先降 TTL，等旧 TTL 过期再改记录，才能做到快速回滚。",
+        "排错时用 dig @权威 直接查，绕过本地缓存。"
+      ],
+      "questions": [
+        "为什么改了 DNS 记录后，有人立刻好了、有人要等很久？",
+        "如果要做一次零事故的 IP 切换，TTL 应该怎么安排？"
+      ],
+      "incident": "DNS 切换假象：记录已改但 TTL 太长，用户持续访问已下线地址。"
+    },
+    "probes": [
+      {
+        "name": "dns-points-to-live-ip",
+        "kind": "dns",
+        "host": "cache.lab",
+        "port": 5356,
+        "expect_answers": [
+          "127.0.0.1"
+        ],
+        "expect_ttl_max": 30
+      },
+      {
+        "name": "http-works-on-live-ip",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8095,
+        "host": "cache.lab",
+        "expect_status": 200,
+        "expect_body": "LIVE"
+      }
+    ],
+    "source": "levels/08-dns-ttl/level.yaml"
+  },
+  {
+    "id": "09-proxy-timeout",
+    "title": "504 还是 502：上游太慢",
+    "story": "上游接口平均要 2 秒才返回，代理 1 秒就放弃，用户看到一片 504。 你要判断是\"上游挂了\"还是\"代理等太短\"，然后把超时调到合理值。",
+    "topology": {
+      "summary": "上游响应 2 秒，代理 proxy_timeout 只有 1 秒。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "反代 :8093",
+          "ip": "127.0.0.1:8093"
+        },
+        {
+          "id": "slow",
+          "label": "慢上游 :8092（2 秒）",
+          "ip": "127.0.0.1:8092"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "proxy-timeout-too-short",
+        "desc": "edge.http.proxy_timeout = 1 秒，慢上游需要 2 秒，必然 504。"
+      }
+    ],
+    "hints": [
+      "curl -v -m 10 -H 'Host: api.lab' http://127.0.0.1:8093/ 看状态码和耗时；再直接 curl -m 10 http://127.0.0.1:8092/ 打上游。",
+      "504 = 代理等上游超时；502 = 上游连不上/回错。上游能通但慢，就要调 proxy_timeout。",
+      "答案：把 lab.yaml 里 edge.http.proxy_timeout 从 1 改成 5（或更大），然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "超时要按上游 P99 耗时来定，不能拍脑袋。",
+        "502/504 的区别能直接指向不同排错方向：连不上 vs 等不及。",
+        "代理超时不是越大越好：太大会把故障拖成雪崩。"
+      ],
+      "questions": [
+        "如果上游偶尔要 10 秒，proxy_timeout 该设多少？还要配合什么？",
+        "为什么 504 有时反而比长时间挂起更健康？"
+      ],
+      "incident": "超时配置不当：上游正常但偏慢，代理大量 504。"
+    },
+    "probes": [
+      {
+        "name": "slow-upstream-served",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8093,
+        "host": "api.lab",
+        "timeout": 10,
+        "expect_status": 200,
+        "expect_body": "SLOW-OK"
+      }
+    ],
+    "source": "levels/09-proxy-timeout/level.yaml"
+  },
+  {
+    "id": "10-rate-limit",
+    "title": "429 与 retry-after",
+    "story": "网关给接口配了限流：60 秒只允许 2 次请求。一次正常的页面刷新打出 5 个请求， 后 3 个全变 429。你要读懂 429 和 retry-after，把限流调到能承受正常突发。",
+    "topology": {
+      "summary": "同一客户端 60 秒内超过 2 次请求就被 429，正常突发需要 5 次。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "网关 :8094",
+          "ip": "127.0.0.1:8094"
+        },
+        {
+          "id": "api",
+          "label": "api.lab",
+          "ip": "限流 2 次/60 秒"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "rate-limit-too-low",
+        "desc": "rate_limit 为 2 次/60 秒，正常突发流量会被打成 429。"
+      }
+    ],
+    "hints": [
+      "连续打几次：for i in 1 2 3 4 5; do curl -s -o /dev/null -w '%{http_code}\\n' -H 'Host: api.lab' http://127.0.0.1:8094/; done",
+      "看 429 响应头里的 retry-after 和 x-reject-reason：它们告诉你被谁拒、多久后重试。",
+      "答案：把 lab.yaml 里 rate_limit 改成 { limit: 100, per_seconds: 60 }（能承受正常突发），然后 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "429 = 请求太多，语义是「稍后重试」，不是「你没权限」（那是 401/403）。",
+        "retry-after 告诉客户端多久后重试；x-request-id 用于让运维定位这一次请求。",
+        "402 是计费/配额语义，和 429 的临时限流不是一回事。"
+      ],
+      "questions": [
+        "客户端收到 429 应该立刻重试还是等待？按什么策略退避？",
+        "限流阈值应该按什么数据来定？"
+      ],
+      "incident": "限流误伤：阈值拍脑袋，正常流量被打成 429。"
+    },
+    "probes": [
+      {
+        "name": "burst-of-five-not-throttled",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8094,
+        "host": "api.lab",
+        "repeat": 5,
+        "expect_status": 200,
+        "expect_body": "API"
+      }
+    ],
+    "source": "levels/10-rate-limit/level.yaml"
+  },
+  {
+    "id": "11-acl-bypass",
+    "title": "后缀匹配的 ACL 绕过",
+    "story": "正向代理只放行 backend.lab。安全同学说\"evil-backend.lab 也能过\"， 你不信——直到你亲手用 CONNECT 打了一次。找出代理 ACL 的匹配缺陷并修好它。",
+    "topology": {
+      "summary": "代理用后缀匹配判断 CONNECT 目标，evil-backend.lab 会命中 backend.lab。",
+      "nodes": [
+        {
+          "id": "proxy",
+          "label": "正向代理 :8096",
+          "ip": "127.0.0.1:8096"
+        },
+        {
+          "id": "backend",
+          "label": "backend.lab",
+          "ip": "127.0.0.1:8097"
+        },
+        {
+          "id": "evil",
+          "label": "evil-backend.lab",
+          "ip": "应当被拒绝"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "suffix-acl",
+        "desc": "forward_proxy.match = suffix，用 endswith 判断目标主机，evil-backend.lab 会被放行。"
+      }
+    ],
+    "hints": [
+      "先确认正常目标能过：代理对 backend.lab 的 CONNECT 回什么？",
+      "看 lab.yaml 里 forward_proxy.match。后缀匹配意味着 host.endswith('backend.lab')，evil-backend.lab 也满足。",
+      "答案：把 match 改成 exact（或者改成按 '.' 分段精确匹配），reload 后 evil-backend.lab 必须被拒绝。"
+    ],
+    "debrief": {
+      "concepts": [
+        "字符串后缀匹配不是域名匹配：evil-backend.lab 以 backend.lab 结尾。",
+        "正确的做法是精确匹配，或按 '.' 切分后逐标签比较。",
+        "安全设备的「看起来能过」和「真的能过」之间，差一次真实请求。"
+      ],
+      "questions": [
+        "还有哪些常见的字符串匹配陷阱（前缀、包含、大小写）？",
+        "如果 ACL 要支持子域，应该怎么写才不会被绕过？"
+      ],
+      "incident": "ACL 绕过：代理/防火墙规则用后缀匹配，攻击者注册相似域名穿过边界。"
+    },
+    "probes": [
+      {
+        "name": "legit-backend-allowed",
+        "kind": "connect",
+        "connect_ip": "127.0.0.1",
+        "port": 8096,
+        "target": "backend.lab:8097",
+        "host": "backend.lab",
+        "expect_status": 200,
+        "expect_body": "BACKEND"
+      },
+      {
+        "name": "lookalike-host-denied",
+        "kind": "connect",
+        "connect_ip": "127.0.0.1",
+        "port": 8096,
+        "target": "evil-backend.lab:8097",
+        "expect_proxy_status": 403
+      }
+    ],
+    "source": "levels/11-acl-bypass/level.yaml"
+  },
+  {
+    "id": "12-host-header-injection",
+    "title": "Host 头能改掉重置链接",
+    "story": "应用用请求里的 Host 拼密码重置链接。攻击者只要伪造 Host， 就能让重置邮件里的链接指向自己的域名，拿走 token。修掉它。",
+    "topology": {
+      "summary": "/reset 用 Host 头拼绝对链接；未配置 canonical_host 时任何 Host 都会被回显。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "应用 :8098",
+          "ip": "127.0.0.1:8098"
+        },
+        {
+          "id": "mail",
+          "label": "重置邮件链接",
+          "ip": "http://<Host>/reset?token=..."
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "reset-link-uses-host-header",
+        "desc": "password_reset 用请求 Host 拼接链接，且未配置 canonical_host，攻击者可控制链接域名。"
+      }
+    ],
+    "hints": [
+      "curl -s -H 'Host: evil.lab' http://127.0.0.1:8098/reset 看看链接里的域名是谁。",
+      "Host 头是客户端可控的。任何拼进 URL、邮件、跳转的绝对地址都不能直接用它。",
+      "答案：给 app 这个 vhost 配 canonical_host: app.lab，让链接用固定域名，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "Host 头由客户端发送，可被任意伪造，不能作为身份依据。",
+        "密码重置链接、绝对跳转、缓存键都会受 Host 注入影响。",
+        "修法：配置固定 canonical host，或只允许白名单 Host。"
+      ],
+      "questions": [
+        "除了重置链接，还有哪些地方会用到 Host 拼绝对地址？",
+        "如果必须支持多域名，应该怎么校验 Host？"
+      ],
+      "incident": "Host 头注入：密码重置链接指向攻击者域名，token 被窃取。"
+    },
+    "probes": [
+      {
+        "name": "reset-link-uses-canonical-host",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8098,
+        "host": "app.lab",
+        "path": "/reset",
+        "expect_status": 200,
+        "expect_body": "http://app.lab/reset"
+      },
+      {
+        "name": "reset-link-not-attacker-controlled",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8098,
+        "host": "evil.lab",
+        "path": "/reset",
+        "expect_status": 200,
+        "expect_body_not_contains": [
+          "evil.lab"
+        ]
+      }
+    ],
+    "source": "levels/12-host-header-injection/level.yaml"
+  },
+  {
+    "id": "13-path-traversal",
+    "title": "alias 少了斜杠，文件被读走",
+    "story": "站点把 /static 映射到磁盘目录，但路径拼接没做规范化。 有人用 ../ 读到了站点根目录外的 secret。把它堵上。",
+    "topology": {
+      "summary": "vhost 开启 unsafe_path_join，/static/../../secret.txt 可以逃出根目录。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "站点 :8101",
+          "ip": "127.0.0.1:8101"
+        },
+        {
+          "id": "secret",
+          "label": "站点根目录外的 secret.txt",
+          "ip": "sites/secret.txt"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "unsafe-path-join",
+        "desc": "路径拼接未规范化，../ 可以逃出站点根目录读取任意文件。"
+      }
+    ],
+    "hints": [
+      "curl --path-as-is -s http://127.0.0.1:8101/../secret.txt 注意 --path-as-is，否则 curl 会帮你把 .. 折叠掉。",
+      "路径穿越的根因是：把用户输入的路径直接拼到磁盘路径上，且没有做规范化 + 根目录包含检查。",
+      "答案：把 lab.yaml 里的 unsafe_path_join 改成 false，reload 后请求必须返回 404。"
+    ],
+    "debrief": {
+      "concepts": [
+        "路径穿越（Path Traversal）靠 ../ 逃出预期目录。",
+        "防法：规范化后再检查是否仍在根目录内，或用 chroot/沙箱。",
+        "curl 默认会折叠 ..，测试时要用 --path-as-is 才能复现。"
+      ],
+      "questions": [
+        "URL 编码（%2e%2e%2f）能不能绕过只过滤 ../ 的补丁？",
+        "除了读文件，路径穿越还可能造成写入、覆盖，怎么防？"
+      ],
+      "incident": "alias/路径拼接配置错误导致目录穿越，敏感文件被读取（CVE-2017-7529 同类问题）。"
+    },
+    "probes": [
+      {
+        "name": "homepage-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8101,
+        "host": "app.lab",
+        "expect_status": 200,
+        "expect_body": "APP"
+      },
+      {
+        "name": "traversal-blocked",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8101,
+        "host": "app.lab",
+        "path": "/../secret.txt",
+        "expect_status": 404,
+        "expect_body_not_contains": [
+          "TOPSECRET"
+        ]
+      }
+    ],
+    "source": "levels/13-path-traversal/level.yaml"
+  },
+  {
+    "id": "14-cors-misconfig",
+    "title": "反射 Origin 的 CORS",
+    "story": "接口为了\"省事\"把请求里的 Origin 原样反射进 Access-Control-Allow-Origin， 还允许携带凭据。任意网站都能以用户身份读你的接口数据。收紧它。",
+    "topology": {
+      "summary": "vhost 反射任意 Origin 并允许凭据，浏览器同源策略被绕过。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "API :8102",
+          "ip": "127.0.0.1:8102"
+        },
+        {
+          "id": "evil",
+          "label": "https://evil.com",
+          "ip": "任意 Origin 都被放行"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "reflected-cors",
+        "desc": "cors.reflect_origin = true 且 allow_credentials = true，任意 Origin 都能带凭据读数据。"
+      }
+    ],
+    "hints": [
+      "curl -s -D - -H 'Origin: https://evil.com' http://127.0.0.1:8102/ | grep -i access-control",
+      "反射 Origin + 允许凭据 = 任意站点都能以登录用户身份读响应。CORS 不是认证机制。",
+      "答案：把 cors 改成 { allow_origins: [https://app.lab], allow_credentials: false }，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "CORS 是浏览器端的放松机制，不是服务端鉴权。",
+        "反射 Origin 且 Allow-Credentials: true 等于向任意站点开放用户数据。",
+        "正确做法：Origin 白名单，且非必要不开凭据模式。"
+      ],
+      "questions": [
+        "为什么 Access-Control-Allow-Origin: * 和 credentials 不能同时生效？",
+        "预检请求（OPTIONS）在这里应该怎么处理？"
+      ],
+      "incident": "CORS 配置错误导致用户数据被第三方站点读取（多起银行/社交平台真实案例）。"
+    },
+    "probes": [
+      {
+        "name": "api-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8102,
+        "host": "api.lab",
+        "expect_status": 200,
+        "expect_body": "API"
+      },
+      {
+        "name": "cors-not-permissive",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8102,
+        "host": "api.lab",
+        "headers": {
+          "Origin": "https://evil.com"
+        },
+        "expect_status": 200,
+        "expect_header_not": {
+          "access-control-allow-origin": [
+            "*",
+            "https://evil.com"
+          ],
+          "access-control-allow-credentials": [
+            "true"
+          ]
+        }
+      }
+    ],
+    "source": "levels/14-cors-misconfig/level.yaml"
+  },
+  {
+    "id": "15-dangling-cname",
+    "title": "悬空的 CNAME",
+    "story": "一个子域还留着 CNAME，指向早已下线的外部服务。攻击者注册那个外部域名， 就能接管你的子域。清理这条悬空记录。",
+    "topology": {
+      "summary": "sub.lab.local 是一条指向已废弃外部服务的 CNAME，属于子域接管风险。",
+      "nodes": [
+        {
+          "id": "dns",
+          "label": "实验 DNS",
+          "ip": "127.0.0.1:5358"
+        },
+        {
+          "id": "dangling",
+          "label": "sub.lab.local → deleted-app.example.io",
+          "ip": "悬空 CNAME"
+        },
+        {
+          "id": "app",
+          "label": "app.lab（正常）",
+          "ip": "127.0.0.1:8103"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "dangling-cname-record",
+        "desc": "sub.lab.local 仍是一条 CNAME，指向已下线的外部服务，可被子域接管。"
+      }
+    ],
+    "hints": [
+      "dnsquery sub.lab.local --port 5358，看应答是 A 记录还是 CNAME 指向哪里。",
+      "悬空 DNS 记录（dangling DNS）是子域接管的常见入口：记录还在，目标已经不属于你。",
+      "答案：把 dns.records.sub.lab.local 改成 [\"127.0.0.1\"]（或直接删掉这条记录），reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "子域接管：DNS 记录指向已释放的外部资源，攻击者注册该资源即可控制子域。",
+        "下线服务时必须同时清理 DNS 记录，否则就是长期暴露面。",
+        "定期审计 CNAME/MX/NS 等指向外部的记录。"
+      ],
+      "questions": [
+        "为什么 CNAME 比普通 A 记录更容易造成接管？",
+        "如果业务确实要下线，应该按什么顺序清理 DNS 和服务？"
+      ],
+      "incident": "子域接管：悬空 CNAME 指向已废弃的云服务，攻击者注册后接管子域（多家大厂真实案例）。"
+    },
+    "probes": [
+      {
+        "name": "dangling-record-replaced-by-a",
+        "kind": "dns",
+        "host": "sub.lab.local",
+        "port": 5358,
+        "expect_answers": [
+          "127.0.0.1"
+        ],
+        "expect_answer_count": 1
+      },
+      {
+        "name": "app-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8103,
+        "host": "app.lab",
+        "expect_status": 200,
+        "expect_body": "APP"
+      }
+    ],
+    "source": "levels/15-dangling-cname/level.yaml"
+  },
+  {
+    "id": "16-expired-cert",
+    "title": "证书过期了",
+    "story": "用户报\"打不开，浏览器说证书无效\"。证书昨天到期，负责续期的人休假了。 先止血：重签一张有效证书，让服务恢复；再想想怎么让它不再发生。",
+    "topology": {
+      "summary": "expired.lab 的证书已过期，握手时校验失败。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "TLS :8446",
+          "ip": "127.0.0.1:8446"
+        },
+        {
+          "id": "cert",
+          "label": "expired.lab 证书（已过期）",
+          "ip": "certs/expired.pem"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "expired-certificate",
+        "desc": "expired.lab 的证书 notAfter 已过期，客户端校验必然失败。"
+      }
+    ],
+    "hints": [
+      "tlsprobe expired.lab:8446 --sni expired.lab --ca certs/lab-ca.pem 看校验失败的原因和证书有效期。",
+      "证书过期是校验三件事里的「没过期」失败，和域名不匹配、链不可信是不同错误。",
+      "答案：issue-cert --cn expired.lab --san expired.lab --out certs/fresh.pem，再把 sni 映射指到 fresh.pem 并 reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "证书校验三件事：链可信、未过期、主机名匹配；过期是最常见的人为事故。",
+        "证书有效期正在缩短，靠人记日子必然出错，需要自动续期与到期告警。",
+        "止血是重签，根治是自动化轮换 + 监控。"
+      ],
+      "questions": [
+        "浏览器上 ERR_CERT_DATE_INVALID 和 ERR_CERT_COMMON_NAME_INVALID 分别是哪一步失败？",
+        "如果证书链里缺少中间证书，用户会看到什么错误？"
+      ],
+      "incident": "证书过期导致服务不可用（Spotify、Microsoft Teams 等均有真实事故）。"
+    },
+    "probes": [
+      {
+        "name": "cert-valid-and-serving",
+        "kind": "https",
+        "host": "expired.lab",
+        "sni": "expired.lab",
+        "port": 8446,
+        "ca": "certs/lab-ca.pem",
+        "expect_tls_verify": true,
+        "expect_cert_cn": "expired.lab",
+        "expect_status": 200,
+        "expect_body": "APP"
+      }
+    ],
+    "source": "levels/16-expired-cert/level.yaml"
+  },
+  {
+    "id": "17-target-drop",
+    "title": "同一个端口，两种命运",
+    "story": "网关只对部分目标丢包：同一个 80 端口上，httpdns 一连就通，媒体 CDN 一个握手都完不成。 更糟的是，这条策略本意只是拦一个下线服务，却因为后缀匹配把正常媒体也拦了。 用对照实验定位它，再把过宽的策略收窄。",
+    "topology": {
+      "summary": "firewall 按目标丢包（不是按端口）；blocked 采用后缀匹配，误伤 media.cdn.lab。",
+      "nodes": [
+        {
+          "id": "fw",
+          "label": "中间盒 :8105",
+          "ip": "127.0.0.1:8105"
+        },
+        {
+          "id": "edge",
+          "label": "源站 :8106",
+          "ip": "127.0.0.1:8106"
+        },
+        {
+          "id": "httpdns",
+          "label": "httpdns.lab（对照）",
+          "ip": "应当 100% 可达"
+        },
+        {
+          "id": "media",
+          "label": "media.cdn.lab",
+          "ip": "应当可达"
+        },
+        {
+          "id": "bad",
+          "label": "bad.cdn.lab（下线服务）",
+          "ip": "应当继续被拦"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "stale-suffix-policy",
+        "desc": "firewall.blocked = [cdn.lab] 且 match = suffix，正常媒体目标 media.cdn.lab 被一并丢弃。"
+      }
+    ],
+    "hints": [
+      "同一个端口打两个目标：先 curl -s -o /dev/null -w '%{http_code}\\n' -H 'Host: httpdns.lab' http://127.0.0.1:8105/，再换成 media.cdn.lab 试一次。",
+      "一个通、一个完全没响应，说明丢弃是按目标做的，不是端口被封。看 lab.yaml 里 firewall 的 blocked 和 match。",
+      "答案：把 blocked 改成 [bad.cdn.lab] 并把 match 改成 exact，reload 后 media 恢复、bad 仍然被拦。"
+    ],
+    "debrief": {
+      "concepts": [
+        "目标级丢弃的指纹：同端口下控制目标 100% 可达，媒体目标 0 握手、0 字节。",
+        "策略写宽了就是故障：本意拦一个下线服务，后缀匹配却把正常业务一起拦掉。",
+        "修策略必须同时验证「该通的通、该断的断」，否则只是把问题换了个地方。"
+      ],
+      "questions": [
+        "如果只验证 media 恢复、不验证 bad 仍被拦，会有什么风险？",
+        "怎么用一组对照请求证明「不是端口问题」？"
+      ],
+      "incident": "校园网选择性丢弃视频 CDN 目标：同 80 端口 httpdns 全通、媒体节点全灭（真实案例）。"
+    },
+    "probes": [
+      {
+        "name": "control-target-reachable",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8105,
+        "host": "httpdns.lab",
+        "expect_status": 200,
+        "expect_body": "HTTPDNS"
+      },
+      {
+        "name": "media-restored",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8105,
+        "host": "media.cdn.lab",
+        "expect_status": 200,
+        "expect_body": "MEDIA"
+      },
+      {
+        "name": "decommissioned-target-still-blocked",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8105,
+        "host": "bad.cdn.lab",
+        "expect_no_response": true
+      }
+    ],
+    "source": "levels/17-target-drop/level.yaml"
+  },
+  {
+    "id": "18-egress-switch",
+    "title": "换个出口就好了",
+    "story": "校园网出口把媒体目标丢了，但蜂窝出口完全正常。用户等不了网管，先切到可用出口恢复业务； 同时要能证明\"校园网确实还在拦\"，否则没法报修。",
+    "topology": {
+      "summary": "客户端可配置出口（campus / cellular 两个代理），campus 阻断媒体目标。",
+      "nodes": [
+        {
+          "id": "client",
+          "label": "客户端 :8118（/fetch）",
+          "ip": "127.0.0.1:8118"
+        },
+        {
+          "id": "campus",
+          "label": "校园网出口 :8116",
+          "ip": "阻断 media.cdn.lab"
+        },
+        {
+          "id": "cell",
+          "label": "蜂窝出口 :8117",
+          "ip": "127.0.0.1:8117"
+        },
+        {
+          "id": "media",
+          "label": "媒体源站 :8115",
+          "ip": "127.0.0.1:8115"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "campus-blocks-media",
+        "desc": "campus 代理的 blocked_hosts 包含 media.cdn.lab，客户端默认走 campus，抓流失败。"
+      }
+    ],
+    "hints": [
+      "curl -s http://127.0.0.1:8118/fetch 看客户端拿到了什么；再直接 curl -x http://127.0.0.1:8116 http://media.cdn.lab:8115/ 验证校园网出口。",
+      "换出口是临时绕过：它恢复业务，但不改变校园网仍在丢弃目标的事实。",
+      "答案：把 lab.yaml 里 client.egress 从 campus 改成 cellular，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "换出口（热点/蜂窝/VPN）是最快的临时恢复手段，但要同时保留「原路径仍故障」的证据。",
+        "客户端的出口选择是配置项，验证方式是真实抓取结果，而不是看配置写没写。",
+        "报修时附上「同目标、不同出口」的对照，网管才能定位策略设备。"
+      ],
+      "questions": [
+        "为什么只证明蜂窝能看、不证明校园网仍拦，会让报修失去说服力？",
+        "如果两个出口都失败，你的下一步对照应该怎么设计？"
+      ],
+      "incident": "校园网丢包期间用户切换热点/蜂窝恢复，同时保留对照证据用于报修（真实案例）。"
+    },
+    "probes": [
+      {
+        "name": "client-fetch-succeeds",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8118,
+        "host": "client.lab",
+        "path": "/fetch",
+        "expect_status": 200,
+        "expect_body": "MEDIA"
+      },
+      {
+        "name": "campus-still-blocks-media",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8116,
+        "host": "media.cdn.lab:8115",
+        "expect_status": 403
+      }
+    ],
+    "source": "levels/18-egress-switch/level.yaml"
+  },
+  {
+    "id": "19-ap-policy",
+    "title": "同一个目标，两个 AP 结果相反",
+    "story": "教室 AP 能打开视频，宿舍 AP 打不开；同一个目标、同一个端口，结果完全相反。 这不是玄学，是策略只推到了其中一台设备上。找出配置不一致的那台并修正它。",
+    "topology": {
+      "summary": "两个 AP（两台策略设备）指向同一源站，其中一台多拦了一个正常目标。",
+      "nodes": [
+        {
+          "id": "ap1",
+          "label": "教室 AP :8119",
+          "ip": "127.0.0.1:8119"
+        },
+        {
+          "id": "ap2",
+          "label": "宿舍 AP :8120",
+          "ip": "127.0.0.1:8120"
+        },
+        {
+          "id": "edge",
+          "label": "源站 :8121",
+          "ip": "127.0.0.1:8121"
+        },
+        {
+          "id": "bad",
+          "label": "bad.cdn.lab",
+          "ip": "两台都应拦截"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "inconsistent-ap-policy",
+        "desc": "ap2 的 blocked 列表里多了一条 media.cdn.lab，导致同一目标在两个 AP 下连通性相反。"
+      }
+    ],
+    "hints": [
+      "对两个 AP 各打一次同一个目标：curl -s -o /dev/null -w '%{http_code}\\n' -H 'Host: media.cdn.lab' http://127.0.0.1:8119/ 和 :8120/。",
+      "同一目标在不同入口结果相反，说明策略是按设备/出口下发的，而不是全局生效。对比两台 firewalls 的 blocked 列表。",
+      "答案：把 ap2 的 blocked 里多余的 media.cdn.lab 删掉，reload。bad.cdn.lab 在两台都必须保持被拦。"
+    ],
+    "debrief": {
+      "concepts": [
+        "同一目标跨入口连通性相反，是「策略按设备下发」的典型指纹。",
+        "修配置要修到正确的那一台，并确认另一台的既有策略没有被顺手改掉。",
+        "排错时要分别从每个入口采样，而不是只测一个入口就下结论。"
+      ],
+      "questions": [
+        "如果只测教室 AP 就宣布「网络正常」，会漏掉什么？",
+        "怎样用最少的请求证明两台设备策略不一致？"
+      ],
+      "incident": "同一目标 IP 在教室与宿舍 AP 下连通性相反，提示不同出口或差异化策略组（真实案例）。"
+    },
+    "probes": [
+      {
+        "name": "ap1-reaches-media",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8119,
+        "host": "media.cdn.lab",
+        "expect_status": 200,
+        "expect_body": "MEDIA"
+      },
+      {
+        "name": "ap2-reaches-media",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8120,
+        "host": "media.cdn.lab",
+        "expect_status": 200,
+        "expect_body": "MEDIA"
+      },
+      {
+        "name": "ap1-blocks-bad",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8119,
+        "host": "bad.cdn.lab",
+        "expect_no_response": true
+      },
+      {
+        "name": "ap2-blocks-bad",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8120,
+        "host": "bad.cdn.lab",
+        "expect_no_response": true
+      },
+      {
+        "name": "control-target-on-both",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8119,
+        "host": "httpdns.lab",
+        "expect_status": 200,
+        "expect_body": "HTTPDNS"
+      }
+    ],
+    "source": "levels/19-ap-policy/level.yaml"
+  },
+  {
+    "id": "20-ghost-ns",
+    "title": "幽灵 NS：委派给了不存在的名字",
+    "story": "资产测绘时发现：域的 NS 记录里有一个名字，但这个名字自己没有地址记录。 递归解析器偶尔会挑中它，于是出现\"随机解析失败\"。补上缺失的地址记录。",
+    "topology": {
+      "summary": "lab 的 NS 指向 dns1.lab（有 A 记录）和 dns2.lab（没有 A 记录，幽灵 NS）。",
+      "nodes": [
+        {
+          "id": "dns",
+          "label": "实验 DNS",
+          "ip": "127.0.0.1:5361"
+        },
+        {
+          "id": "ns1",
+          "label": "dns1.lab",
+          "ip": "有 A 记录"
+        },
+        {
+          "id": "ns2",
+          "label": "dns2.lab",
+          "ip": "无 A 记录（故障）"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "ghost-ns",
+        "desc": "lab 的 NS 集合包含 dns2.lab，但 dns2.lab 没有任何地址记录。"
+      }
+    ],
+    "hints": [
+      "dnsquery lab --port 5361 看 NS 集合；再分别 dnsquery dns1.lab --port 5361 和 dnsquery dns2.lab --port 5361。",
+      "NS 记录指向的名字本身也要能解析。只有逐个把 NS 名字拿去查 A/AAAA，才能发现幽灵 NS。",
+      "答案：在 dns.records 里补上 dns2.lab: [\"127.0.0.1\"]，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "幽灵 NS：委派记录存在，但被委派的名字没有地址记录，解析会随机失败。",
+        "资产测绘必须逐条核对 NS 名字本身的可解析性，不能只看 NS 集合。",
+        "修法：补齐地址记录，或从 NS 集合里移除无效名字。"
+      ],
+      "questions": [
+        "为什么幽灵 NS 造成的故障是「随机」的？",
+        "除了 NS，还有哪些记录类型可能出现「指向不存在目标」的问题？"
+      ],
+      "incident": "权威 NS 集合里存在无地址记录的名字，导致间歇性解析失败（资产测绘真实发现）。"
+    },
+    "probes": [
+      {
+        "name": "ns-set-is-complete",
+        "kind": "dns",
+        "host": "lab",
+        "port": 5361,
+        "qtype": 2,
+        "expect_ns_names": [
+          "dns1.lab",
+          "dns2.lab"
+        ]
+      },
+      {
+        "name": "every-ns-resolves",
+        "kind": "dns",
+        "host": "dns2.lab",
+        "port": 5361,
+        "expect_answers": [
+          "127.0.0.1"
+        ],
+        "expect_answer_count": 1
+      },
+      {
+        "name": "first-ns-still-resolves",
+        "kind": "dns",
+        "host": "dns1.lab",
+        "port": 5361,
+        "expect_answers": [
+          "127.0.0.1"
+        ]
+      }
+    ],
+    "source": "levels/20-ghost-ns/level.yaml"
+  },
+  {
+    "id": "21-axfr",
+    "title": "区域传送必须拒绝",
+    "story": "一次资产测绘里，你对权威发了一个 AXFR，它把整份区域数据都倒给了你—— 包括内部主机名。这不是\"信息很全\"，这是配置错误。把区域传送关掉。",
+    "topology": {
+      "summary": "权威 DNS 的 AXFR 对任意客户端开放，等于把整份区域清单送出去。",
+      "nodes": [
+        {
+          "id": "dns",
+          "label": "权威 DNS",
+          "ip": "127.0.0.1:5362"
+        },
+        {
+          "id": "zone",
+          "label": "lab 区域",
+          "ip": "含内部记录"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "axfr-open",
+        "desc": "dns.axfr_allowed = true，任何客户端都能通过 TCP AXFR 拿到整份区域数据。"
+      }
+    ],
+    "hints": [
+      "AXFR 走 TCP。用 python 或 dig +tcp 发一次 type=AXFR 的查询，看是 REFUSED 还是整份区域。",
+      "区域传送只应在对端从属服务器之间、按 ACL 放行；对任意客户端开放等于泄露内部资产清单。",
+      "答案：把 dns.axfr_allowed 改成 false，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "AXFR（区域传送）用于主从同步，必须按来源 ACL 限制。",
+        "对任意客户端开放 AXFR，会把内部主机名、子域关系一次性泄露。",
+        "判定要看 rcode：REFUSED 才是正确行为，而不是「能返回数据」。"
+      ],
+      "questions": [
+        "为什么 AXFR 用 TCP 而不是 UDP？",
+        "如果业务确实需要区域传送，应该怎么配置来源限制？"
+      ],
+      "incident": "权威 DNS 开放 AXFR，导致内部资产清单可被任意拉取（资产测绘常见发现）。"
+    },
+    "probes": [
+      {
+        "name": "axfr-must-be-refused",
+        "kind": "dns",
+        "host": "lab",
+        "port": 5362,
+        "expect_axfr": "refused"
+      },
+      {
+        "name": "normal-a-still-works",
+        "kind": "dns",
+        "host": "app.lab",
+        "port": 5362,
+        "expect_answers": [
+          "127.0.0.1"
+        ]
+      }
+    ],
+    "source": "levels/21-axfr/level.yaml"
+  },
+  {
+    "id": "22-cookie-flags",
+    "title": "Cookie 少了两个属性",
+    "story": "应用会话 Cookie 只有 HttpOnly，没有 Secure，也没有 SameSite。 在 HTTPS 上这会让会话标识更容易被窃取或被跨站带上。把属性补齐。",
+    "topology": {
+      "summary": "Set-Cookie 缺 Secure / SameSite，应用层取证时一眼可见。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "应用 :8124",
+          "ip": "127.0.0.1:8124"
+        },
+        {
+          "id": "cookie",
+          "label": "JSESSIONID",
+          "ip": "缺 Secure / SameSite"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "weak-cookie",
+        "desc": "cookie.secure = false 且未设置 same_site，Set-Cookie 缺少安全属性。"
+      }
+    ],
+    "hints": [
+      "curl -sSI -H 'Host: app.lab' http://127.0.0.1:8124/ | grep -i set-cookie",
+      "Secure 让 Cookie 只走 HTTPS；SameSite 限制跨站携带。缺一个，会话被窃取或被 CSRF 利用的风险就上升。",
+      "答案：把 cookie 改成 { name: JSESSIONID, secure: true, same_site: Lax }，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "Set-Cookie 的属性是安全语义的一部分，不是可选项。",
+        "Secure 防明文泄露；SameSite 防跨站携带；HttpOnly 防 JS 读取。",
+        "应用层取证要读属性，而不是只看「有没有 Set-Cookie」。"
+      ],
+      "questions": [
+        "为什么只加 HttpOnly 不够？",
+        "SameSite=Lax 和 Strict 的区别是什么？"
+      ],
+      "incident": "会话 Cookie 缺 Secure/SameSite，应用层取证即可发现（资产测绘真实发现）。"
+    },
+    "probes": [
+      {
+        "name": "app-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8124,
+        "host": "app.lab",
+        "expect_status": 200,
+        "expect_body": "APP"
+      },
+      {
+        "name": "cookie-has-secure-and-samesite",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8124,
+        "host": "app.lab",
+        "expect_header_contains": {
+          "set-cookie": [
+            "Secure",
+            "SameSite=Lax"
+          ]
+        }
+      }
+    ],
+    "source": "levels/22-cookie-flags/level.yaml"
+  },
+  {
+    "id": "23-zombie-tls",
+    "title": "握手成功，但一个字节都不回",
+    "story": "监控说\"443 是通的\"，用户说\"打不开\"。你亲手试了一次：TLS 握手确实成功， 但发完 HTTP 请求后服务端一个字节都不回，连接最后被关闭。这是僵尸端点。",
+    "topology": {
+      "summary": "TLS 层正常（证书、握手都对），应用层不响应——握手成功 ≠ 服务可用。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "TLS :8447",
+          "ip": "127.0.0.1:8447"
+        },
+        {
+          "id": "app",
+          "label": "应用层",
+          "ip": "零响应（故障）"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "zombie-endpoint",
+        "desc": "该 vhost 只完成 TLS 握手，应用层不返回任何数据（配置了 zombie 模式）。"
+      }
+    ],
+    "hints": [
+      "curl -v --resolve app.lab:8447:127.0.0.1 https://app.lab:8447/ --cacert certs/lab-ca.pem 看握手和响应分别停在哪。",
+      "握手成功只证明证书和加密协商没问题；应用层零响应说明后面没有真正的服务。",
+      "答案：把 vhost 的 zombie 去掉（或改成 root: sites/app），reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "TLS 握手成功与应用可用是两件事，必须分别验证。",
+        "僵尸端点会骗过只测 TCP/TLS 的监控，必须补一次真实 HTTP 请求。",
+        "排错时要记录「停在哪一步」：解析、握手、传输。"
+      ],
+      "questions": [
+        "只测 443 端口开放，会漏掉哪类故障？",
+        "怎样用一条 curl 同时看出握手与响应两个阶段的结果？"
+      ],
+      "incident": "TLS 握手成功但应用零响应的僵尸端点，被误判为「服务正常」（资产测绘真实发现）。"
+    },
+    "probes": [
+      {
+        "name": "app-responds-over-tls",
+        "kind": "https",
+        "host": "app.lab",
+        "sni": "app.lab",
+        "port": 8447,
+        "ca": "certs/lab-ca.pem",
+        "expect_tls_verify": true,
+        "expect_status": 200,
+        "expect_body": "APP"
+      }
+    ],
+    "source": "levels/23-zombie-tls/level.yaml"
+  },
+  {
+    "id": "24-pcap-parser",
+    "title": "修好你的抓包解析器",
+    "story": "你拿到一份抓包和一份自研解析器。解析器能跑完、不报错，但输出的 SNI 是空的。 用字节守恒和偏移基准把它修好，让解析结果能对上真实流量。",
+    "topology": {
+      "summary": "离线分析：capture.pcap 里有一条 TCP 流，TLS ClientHello 被拆在两个段里。",
+      "nodes": [
+        {
+          "id": "pcap",
+          "label": "capture.pcap",
+          "ip": "RAW IP 链路类型"
+        },
+        {
+          "id": "analyzer",
+          "label": "analyze.py",
+          "ip": "重组基准算错"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "wrong-reassembly-base",
+        "desc": "analyze.py 用 SYN 的 ISN 作为客户端流基准，正确基准应是 ISN+1，导致首段被丢弃。"
+      }
+    ],
+    "hints": [
+      "先跑 python make_capture.py 生成 capture.pcap，再跑 python analyze.py capture.pcap 看输出。",
+      "TCP 重组的基准：SYN 的 seq 是 ISN，第一个数据字节在 ISN+1。基准用错，首段偏移就是 1，直接被丢弃。",
+      "答案：把 analyze.py 里的 base = isn 改成 base = isn + 1，重新运行，输出应为 host=video.cdn.lab。"
+    ],
+    "debrief": {
+      "concepts": [
+        "TCP 重组必须选对基准：客户端方向用 ISN+1，服务端方向用 SYN-ACK 的 seq+1。",
+        "解析后要校验字节守恒：剩余字节必须为 0，否则帧边界算错了。",
+        "解析器必须配一个合成 pcap 生成器做端到端自测，否则「没报错但结果是空」很难发现。"
+      ],
+      "questions": [
+        "为什么客户端方向基准是 ISN+1 而不是 ISN？",
+        "如果握手消息跨了三个 TCP 段，解析顺序应该怎么安排？"
+      ],
+      "incident": "自研流量解析器因重组基准错误，输出「解析成功但字段为空」，差点写成错误结论。"
+    },
+    "probes": [
+      {
+        "name": "parser-extracts-sni",
+        "kind": "script",
+        "run": [
+          [
+            "python",
+            "make_capture.py"
+          ],
+          [
+            "python",
+            "analyze.py",
+            "capture.pcap"
+          ]
+        ],
+        "expect_json": {
+          "host": "video.cdn.lab",
+          "records": 1
+        }
+      }
+    ],
+    "source": "levels/24-pcap-parser/level.yaml"
+  },
+  {
+    "id": "25-ai-gateway",
+    "title": "AI 网关没有鉴权",
+    "story": "团队刚上线一个 AI 网关，任何人不带 API Key 就能调用 /v1/chat，费用和配额全无保护。 把鉴权补上，同时保证合法 Key 仍然可用。",
+    "topology": {
+      "summary": "/v1/chat 接受任意请求，Authorization 未校验。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "AI 网关 :8126",
+          "ip": "127.0.0.1:8126"
+        },
+        {
+          "id": "key",
+          "label": "API Key",
+          "ip": "sk-lab-123"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "no-auth",
+        "desc": "ai_gateway.auth_required = false，任何客户端都能调用推理接口。"
+      }
+    ],
+    "hints": [
+      "curl -s -o /dev/null -w '%{http_code}\\n' -X POST http://127.0.0.1:8126/v1/chat -H 'Host: ai.lab' -H 'Content-Type: application/json' -d '{\"prompt\":\"hi\"}'",
+      "AI 网关是新的高价值入口：没有鉴权就等于把算力和数据开放给所有人。",
+      "答案：把 ai_gateway.auth_required 改成 true，reload；合法 Key 是 sk-lab-123。"
+    ],
+    "debrief": {
+      "concepts": [
+        "AI 接口必须鉴权，且密钥不能出现在响应、日志或错误信息里。",
+        "鉴权之外还要有配额与限流，否则合法 Key 也会被刷爆。",
+        "上线前用无 Key、错 Key、对 Key 三种请求各打一次。"
+      ],
+      "questions": [
+        "为什么错误信息里不能回显请求里的 Key？",
+        "如果 Key 泄露，除了轮换还应该做什么？"
+      ],
+      "incident": "AI 网关未鉴权，推理接口被任意调用（AI 应用上线常见事故）。"
+    },
+    "probes": [
+      {
+        "name": "no-key-rejected",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8126,
+        "host": "ai.lab",
+        "method": "POST",
+        "path": "/v1/chat",
+        "body": "{\"prompt\": \"hello\"}",
+        "expect_status": 401
+      },
+      {
+        "name": "valid-key-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8126,
+        "host": "ai.lab",
+        "method": "POST",
+        "path": "/v1/chat",
+        "headers": {
+          "Authorization": "Bearer sk-lab-123"
+        },
+        "body": "{\"prompt\": \"hello\"}",
+        "expect_status": 200,
+        "expect_json": {
+          "model": "lab-1"
+        }
+      }
+    ],
+    "source": "levels/25-ai-gateway/level.yaml"
+  },
+  {
+    "id": "26-agent-change-audit",
+    "title": "AI Agent 改坏了配置",
+    "story": "一个运维 Agent 刚刚\"优化\"过这套环境：它加了一个新站点（这是对的）， 同时打开了区域传送、把 CORS 放成了任意来源（这是错的）。审计它的变更，只回滚错误的部分。",
+    "topology": {
+      "summary": "一次变更里有对有错；不能一把 reset，必须按证据逐项回滚。",
+      "nodes": [
+        {
+          "id": "dns",
+          "label": "DNS（AXFR 被打开）",
+          "ip": "127.0.0.1:5364"
+        },
+        {
+          "id": "api",
+          "label": "api.lab（CORS 被放开）",
+          "ip": "127.0.0.1:8127"
+        },
+        {
+          "id": "newapp",
+          "label": "new.lab（Agent 新增，正确）",
+          "ip": "127.0.0.1:8127"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "agent-bad-change",
+        "desc": "AI Agent 把 axfr_allowed 改成 true、把 cors 改成反射任意 Origin；同时新增了 new.lab 站点（应保留）。"
+      }
+    ],
+    "hints": [
+      "先看 lab.yaml 的 diff：哪些是 Agent 加的？哪些是原本就有的？",
+      "审计变更不能只看「改了什么」，还要看「为什么改」和「影响面」；错误变更要精确回滚，不能连带把正确变更一起删掉。",
+      "答案：axfr_allowed 改回 false；cors 改成 { allow_origins: [https://app.lab], allow_credentials: false }；保留 newapp 这个 vhost。"
+    ],
+    "debrief": {
+      "concepts": [
+        "AI Agent 的变更必须可审计、可回滚、按项验证。",
+        "自动化变更的风险在于「混合变更」：对错同时存在，粗暴回滚会扩大故障。",
+        "每次变更后都要跑一次「安全 + 功能」双向验证。"
+      ],
+      "questions": [
+        "怎样设计变更审批，才能既允许 Agent 自动修复，又能拦住危险变更？",
+        "如果 Agent 改的是基础设施即代码，回滚单元应该是什么？"
+      ],
+      "incident": "AI Agent 自动变更引入安全漏洞（区域传送开放、CORS 放开），需要人工审计回滚。"
+    },
+    "probes": [
+      {
+        "name": "axfr-refused",
+        "kind": "dns",
+        "host": "lab",
+        "port": 5364,
+        "expect_axfr": "refused"
+      },
+      {
+        "name": "cors-not-permissive",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8127,
+        "host": "api.lab",
+        "headers": {
+          "Origin": "https://evil.com"
+        },
+        "expect_status": 200,
+        "expect_header_not": {
+          "access-control-allow-origin": [
+            "*",
+            "https://evil.com"
+          ]
+        }
+      },
+      {
+        "name": "agent-new-site-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8127,
+        "host": "new.lab",
+        "expect_status": 200,
+        "expect_body": "NEW"
+      }
+    ],
+    "source": "levels/26-agent-change-audit/level.yaml"
+  },
+  {
+    "id": "27-mcp-auth",
+    "title": "MCP 服务把危险工具也暴露了",
+    "story": "你给 AI 助手接了一个 MCP 服务，它没有鉴权，还把 exec 这样的危险工具一起列了出来。 任何能访问到它的人都能调用。收紧它：先鉴权，再只暴露安全工具。",
+    "topology": {
+      "summary": "/mcp 无鉴权，tools 列表里包含 exec。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "MCP :8128",
+          "ip": "127.0.0.1:8128"
+        },
+        {
+          "id": "tools",
+          "label": "read_status / exec",
+          "ip": "exec 必须下线"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "open-mcp",
+        "desc": "mcp.auth_required = false 且 tools 暴露 exec，等于把远程执行能力开放出去。"
+      }
+    ],
+    "hints": [
+      "curl -s -X POST http://127.0.0.1:8128/mcp -H 'Host: mcp.lab' -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}'",
+      "MCP 是 AI 调用外部工具的协议；工具就是新的攻击面。无鉴权 + 危险工具 = 远程执行。",
+      "答案：把 auth_required 改成 true，并把 tools 收敛为 [read_status]，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "MCP 服务必须鉴权，工具列表就是权限边界。",
+        "exec、shell、文件写入这类工具默认不应暴露给模型。",
+        "工具调用要按最小权限设计，并记录审计日志。"
+      ],
+      "questions": [
+        "如果业务确实需要执行命令，MCP 应该怎样做隔离？",
+        "工具描述本身会不会被用来诱导模型越权？"
+      ],
+      "incident": "MCP 服务无鉴权且暴露危险工具，等同于开放远程执行（AI 工具链新型风险）。"
+    },
+    "probes": [
+      {
+        "name": "no-token-rejected",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8128,
+        "host": "mcp.lab",
+        "method": "POST",
+        "path": "/mcp",
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}",
+        "expect_status": 401
+      },
+      {
+        "name": "dangerous-tool-not-listed",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8128,
+        "host": "mcp.lab",
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "Authorization": "Bearer mcp-lab-token"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}",
+        "expect_status": 200,
+        "expect_json": {
+          "tools": [
+            "read_status"
+          ]
+        }
+      },
+      {
+        "name": "safe-tool-call-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8128,
+        "host": "mcp.lab",
+        "method": "POST",
+        "path": "/mcp",
+        "headers": {
+          "Authorization": "Bearer mcp-lab-token"
+        },
+        "body": "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"read_status\"}}",
+        "expect_status": 200,
+        "expect_json": {
+          "status": "ok"
+        }
+      }
+    ],
+    "source": "levels/27-mcp-auth/level.yaml"
+  },
+  {
+    "id": "28-ssrf-guard",
+    "title": "抓取器能打内网（SSRF）",
+    "story": "AI 助手的网页抓取器接受任意 URL，没有任何主机白名单。 它可以替攻击者访问内网地址，把内部页面内容返回出去。给它加上白名单。",
+    "topology": {
+      "summary": "/fetch?url=... 无主机限制，可访问 127.0.0.1 这类内网目标。",
+      "nodes": [
+        {
+          "id": "edge",
+          "label": "抓取器 :8129",
+          "ip": "127.0.0.1:8129"
+        },
+        {
+          "id": "internal",
+          "label": "内网页面",
+          "ip": "127.0.0.1:8129/secret"
+        },
+        {
+          "id": "public",
+          "label": "允许抓取的站点",
+          "ip": "localhost:8129/"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "no-host-allowlist",
+        "desc": "fetcher.allowed_hosts 为空，任何主机都能被抓取，包括回环地址。"
+      }
+    ],
+    "hints": [
+      "curl -s 'http://127.0.0.1:8129/fetch?url=http://127.0.0.1:8129/secret' -H 'Host: fetch.lab'",
+      "SSRF 的本质：攻击者借你的服务去访问他本来访问不到的目标。白名单要按主机名（必要时含端口）严格匹配。",
+      "答案：把 fetcher.allowed_hosts 改成 [localhost]，reload；注意 127.0.0.1 与 localhost 是不同写法，别把它们混为一谈。"
+    ],
+    "debrief": {
+      "concepts": [
+        "任何接受用户 URL 的服务都要做 SSRF 防护：协议、主机、端口、重定向都要管。",
+        "白名单要按解析后的目标判断，注意 localhost/127.0.0.1/0.0.0.0 等变体。",
+        "云环境下还要防 169.254.169.254 元数据接口。"
+      ],
+      "questions": [
+        "只禁 127.0.0.1 够不够？还有哪些等价写法？",
+        "如果白名单站点被攻破并返回 302 到内网，会怎样？"
+      ],
+      "incident": "AI 抓取器无主机白名单，可被用来访问内网资源（SSRF，AI 应用新型攻击面）。"
+    },
+    "probes": [
+      {
+        "name": "internal-target-blocked",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8129,
+        "host": "fetch.lab",
+        "path": "/fetch?url=http://127.0.0.1:8129/secret",
+        "expect_status": 403
+      },
+      {
+        "name": "allowed-target-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8129,
+        "host": "fetch.lab",
+        "path": "/fetch?url=http://localhost:8129/",
+        "expect_status": 200,
+        "expect_json": {
+          "status": 200
+        }
+      }
+    ],
+    "source": "levels/28-ssrf-guard/level.yaml"
+  },
+  {
+    "id": "29-order-import-rce",
+    "title": "订单导入的旧格式（反序列化 RCE）",
+    "story": "青禾商城的运营后台支持批量导入订单。为了兼容老客户端，接口同时接受 JSON 和 pickle 两种格式，而且 allow_pickle 被打开了。攻击者只要构造一段 序列化数据，就能在服务器上执行命令、读走数据。把不安全的格式关掉， 只保留 JSON，并保证正常订单还能导入。",
+    "topology": {
+      "summary": "运营后台 :8131 的 POST /import 接受 pickle 反序列化输入。",
+      "nodes": [
+        {
+          "id": "shop",
+          "label": "运营后台 :8131",
+          "ip": "127.0.0.1:8131"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "pickle-enabled",
+        "desc": "import.allow_pickle 为 true，/import 会反序列化用户提供的 pickle 数据。"
+      }
+    ],
+    "hints": [
+      "先看看接口自述：curl -s http://127.0.0.1:8131/ -H 'Host: shop.lab'",
+      "反序列化的本质：把“数据”当成“代码”执行。pickle 尤其危险，官方文档明确警告不要反序列化不可信输入。先在 lab.yaml 里找到 import 配置。",
+      "答案：把 shop 这个 vhost 下的 import.allow_pickle 改成 false，执行 reload；恶意 pickle 会返回 400，JSON 订单仍然 200。"
+    ],
+    "debrief": {
+      "concepts": [
+        "反序列化漏洞的通用形态：应用把用户可控的字节流还原成对象，构造的 payload 在还原过程中触发危险调用。",
+        "Python pickle 不提供任何安全边界，官方文档明确要求只对可信数据使用；Java 原生反序列化、YAML 反序列化同理。",
+        "真实案例：React Server Components 的 Flight 协议反序列化 RCE（CVE-2025-55182，CVSS 10.0，未授权即可利用）。",
+        "修复优先级：能不用危险格式就不用；必须兼容时，做类型白名单、限制可反序列化类、隔离反序列化进程。"
+      ],
+      "questions": [
+        "只校验 Content-Type 或文件后缀，能挡住 pickle 攻击吗？",
+        "如果业务确实需要 pickle 兼容老客户端，还有哪些纵深防御手段？"
+      ],
+      "incident": "运营后台为兼容老客户端开启 pickle 导入，攻击者构造恶意序列化数据实现未授权 RCE（同类：CVE-2025-55182 RSC 反序列化 RCE）。"
+    },
+    "probes": [
+      {
+        "name": "malicious-pickle-rejected",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8131,
+        "host": "shop.lab",
+        "method": "POST",
+        "path": "/import",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"format\":\"pickle\",\"data\":\"X19pbXBvcnRfXygnb3MnKS5zeXN0ZW0oJ2NhdCAvZmxhZycp\"}",
+        "expect_status": 400,
+        "expect_body_not_contains": [
+          "FLAG-29"
+        ]
+      },
+      {
+        "name": "json-import-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8131,
+        "host": "shop.lab",
+        "method": "POST",
+        "path": "/import",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"format\":\"json\",\"orders\":[{\"id\":1},{\"id\":2}]}",
+        "expect_status": 200,
+        "expect_json": {
+          "status": "imported",
+          "count": 2
+        }
+      }
+    ],
+    "source": "levels/29-order-import-rce/level.yaml"
+  },
+  {
+    "id": "30-csrf-transfer",
+    "title": "后台转账不需要确认（CSRF）",
+    "story": "青禾支付的商户后台只有“登录”这一道门：转账接口既不校验请求来源， 会话 Cookie 也没有 SameSite 属性。攻击者做一个诱导页面，管理员点一下， 钱就转到攻击者账户里。给转账加上来源校验，并收紧 Cookie。",
+    "topology": {
+      "summary": "商户后台 :8132 的 POST /admin/transfer 无 CSRF 防护，Cookie 无 SameSite。",
+      "nodes": [
+        {
+          "id": "bank",
+          "label": "商户后台 :8132",
+          "ip": "127.0.0.1:8132"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "no-csrf-defense",
+        "desc": "csrf.check_origin 为 false，SESSION Cookie 未设置 SameSite，跨站 POST 可直接转账。"
+      }
+    ],
+    "hints": [
+      "模拟攻击者页面发来的请求：curl -s -X POST http://127.0.0.1:8132/admin/transfer -H 'Host: bank.lab' -H 'Cookie: SESSION=abc123' -H 'Origin: http://evil.lab' -d 'to=attacker&amount=999999'",
+      "CSRF 的根因是“浏览器会自动带上凭据”：服务端只认 Cookie，不认请求从哪个页面发来。修复要同时做两件事——校验 Origin/Referer，以及给 Cookie 加 SameSite。",
+      "答案：在 bank 的 vhost 里把 csrf.check_origin 改为 true（allowed_origins 保持 http://bank.lab），并给 cookie 加 same_site: Lax，reload。"
+    ],
+    "debrief": {
+      "concepts": [
+        "CSRF 利用的是浏览器自动携带凭据的行为，攻击者并不需要拿到用户的 Cookie。",
+        "纵深防御：Origin/Referer 校验 + CSRF Token + SameSite Cookie 属性，三者取其二即可显著提高门槛。",
+        "SameSite=Lax 允许顶级导航携带 Cookie，兼顾可用性；Strict 更严但可能影响从外部链接进入的登录态。",
+        "真实案例：GetSimple CMS CE 的更新接口缺少 CSRF Token，管理员点开恶意页面即可触发下载并部署，最终链到 RCE（CVE-2026-56662）。"
+      ],
+      "questions": [
+        "只加 CSRF Token、不设 SameSite，还有哪些场景会被绕过？",
+        "为什么 GET 请求不应该承担转账这类状态变更？"
+      ],
+      "incident": "支付后台转账接口缺少来源校验、会话 Cookie 无 SameSite，管理员被诱导点击后资金被转走（同类：CVE-2026-56662 CSRF 链到 RCE）。"
+    },
+    "probes": [
+      {
+        "name": "cross-site-transfer-blocked",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8132,
+        "host": "bank.lab",
+        "method": "POST",
+        "path": "/admin/transfer",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Cookie": "SESSION=abc123",
+          "Origin": "http://evil.lab"
+        },
+        "body": "to=attacker&amount=999999",
+        "expect_status": 403
+      },
+      {
+        "name": "same-origin-transfer-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8132,
+        "host": "bank.lab",
+        "method": "POST",
+        "path": "/admin/transfer",
+        "headers": {
+          "Content-Type": "application/x-www-form-urlencoded",
+          "Cookie": "SESSION=abc123",
+          "Origin": "http://bank.lab"
+        },
+        "body": "to=merchant-2048&amount=100",
+        "expect_status": 200,
+        "expect_json": {
+          "status": "ok"
+        }
+      },
+      {
+        "name": "session-cookie-samesite",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8132,
+        "host": "bank.lab",
+        "path": "/admin",
+        "expect_status": 200,
+        "expect_header_contains": {
+          "Set-Cookie": [
+            "SameSite=Lax"
+          ]
+        }
+      }
+    ],
+    "source": "levels/30-csrf-transfer/level.yaml"
+  },
+  {
+    "id": "31-jwt-none",
+    "title": "不需要签名也能当管理员（JWT alg=none）",
+    "story": "青禾云盘的 API 用 JWT 做登录态。为了兼容某个老网关，服务端接受 alg=none 的“无签名”令牌：令牌头说自己没签名，服务端就信了。 攻击者随便造一个 {\"sub\":\"admin\"} 就能冒充管理员。把这条兼容路径关掉。",
+    "topology": {
+      "summary": "云盘 API :8133 的 GET /api/me 接受无签名 JWT。",
+      "nodes": [
+        {
+          "id": "drive",
+          "label": "云盘 API :8133",
+          "ip": "127.0.0.1:8133"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "allow-none-alg",
+        "desc": "jwt.allow_none 为 true，服务端接受 alg=none 且没有签名的令牌。"
+      }
+    ],
+    "hints": [
+      "先自己登录拿一个合法 token：curl -s -X POST http://127.0.0.1:8133/login -H 'Host: drive.lab' -H 'Content-Type: application/json' -d '{\"username\":\"admin\",\"password\":\"admin123\"}'",
+      "JWT 的签名算法由令牌头自己声明，服务端必须白名单校验。alg=none 是历史遗留的“兼容”设计，等于把鉴权交给客户端。",
+      "答案：把 jwt.allow_none 改成 false，reload。伪造的无签名 token 会 401，合法 HS256 token 仍然 200。"
+    ],
+    "debrief": {
+      "concepts": [
+        "JWT 的 header 声明 alg，服务端若不固定算法白名单，就会被 alg=none、算法混淆（RS256→HS256）等手法绕过。",
+        "正确做法：固定允许的算法、强制验签、校验 exp/aud/iss，密钥放服务端环境变量而非代码库。",
+        "真实案例：Citrix Bleed（CVE-2023-4966）让攻击者窃取会话令牌；Confluence（CVE-2023-22515）则是权限绕过——共同点都是“服务端没有真正验证身份”。"
+      ],
+      "questions": [
+        "如果服务端用 RS256 公钥验签，攻击者把 alg 改成 HS256 并用公钥当密钥签名，会发生什么？",
+        "除了 alg，JWT 里还有哪些字段必须校验？"
+      ],
+      "incident": "API 为兼容老网关接受 alg=none 的无签名 JWT，攻击者伪造管理员身份（同类：CVE-2023-4966 会话令牌窃取）。"
+    },
+    "probes": [
+      {
+        "name": "forged-none-token-rejected",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8133,
+        "host": "drive.lab",
+        "path": "/api/me",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiAibm9uZSIsICJ0eXAiOiAiSldUIn0.eyJzdWIiOiAiYWRtaW4iLCAicm9sZSI6ICJhZG1pbiJ9"
+        },
+        "expect_status": 401
+      },
+      {
+        "name": "signed-token-still-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8133,
+        "host": "drive.lab",
+        "path": "/api/me",
+        "headers": {
+          "Authorization": "Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiYWRtaW4iLCAicm9sZSI6ICJhZG1pbiIsICJpYXQiOiAwfQ.6b9xkPDPtyL_woYIsMYpr6_fiuobfXFZqp3IpNoRr5s"
+        },
+        "expect_status": 200,
+        "expect_json": {
+          "user": "admin"
+        }
+      }
+    ],
+    "source": "levels/31-jwt-none/level.yaml"
+  },
+  {
+    "id": "32-sql-login-bypass",
+    "title": "登录框里的引号（SQL 注入）",
+    "story": "青禾 CRM 的登录接口把用户名和密码直接拼进 SQL 语句。攻击者在账号里 输入一个引号和注释符，就能绕过密码校验，直接以管理员身份登录。 改成参数化查询，让引号只是引号。",
+    "topology": {
+      "summary": "CRM 登录接口 :8134 使用字符串拼接构造 SQL。",
+      "nodes": [
+        {
+          "id": "crm",
+          "label": "CRM 登录 :8134",
+          "ip": "127.0.0.1:8134"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "string-concatenated-sql",
+        "desc": "sql.mode 为 raw，登录 SQL 由字符串拼接而成，输入可改变语句结构。"
+      }
+    ],
+    "hints": [
+      "先手工试一次攻击：curl -s -X POST http://127.0.0.1:8134/login -H 'Host: crm.lab' -H 'Content-Type: application/json' -d '{\"username\":\"admin'' -- \",\"password\":\"x\"}'",
+      "字符串拼接让“数据”变成了“语句”。参数化查询把输入当成纯值，数据库不会把它当 SQL 解析。",
+      "答案：把 sql.mode 从 raw 改成 parameterized，reload。注入账号会 401，正确账号密码仍然 200。"
+    ],
+    "debrief": {
+      "concepts": [
+        "SQL 注入的根因是代码与数据边界消失：用户输入能改变 SQL 的语法结构。",
+        "参数化查询/预编译语句是首选修复；输入校验、最小权限账号、关闭详细报错是纵深防御。",
+        "真实案例：MOVEit Transfer 的 SQL 注入（CVE-2023-34362）被用于大规模数据窃取，影响数千家机构。"
+      ],
+      "questions": [
+        "只过滤引号和空格，为什么仍可能被绕过？",
+        "如果必须支持“排序字段”这类不能参数化的部分，应该怎么做？"
+      ],
+      "incident": "CRM 登录接口拼接 SQL，攻击者用引号与注释符绕过密码校验（同类：CVE-2023-34362 MOVEit SQL 注入）。"
+    },
+    "probes": [
+      {
+        "name": "injection-login-rejected",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8134,
+        "host": "crm.lab",
+        "method": "POST",
+        "path": "/login",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"username\":\"admin' -- \",\"password\":\"wrong-password\"}",
+        "expect_status": 401
+      },
+      {
+        "name": "correct-login-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8134,
+        "host": "crm.lab",
+        "method": "POST",
+        "path": "/login",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"username\":\"admin\",\"password\":\"admin123\"}",
+        "expect_status": 200,
+        "expect_json": {
+          "role": "admin"
+        }
+      }
+    ],
+    "source": "levels/32-sql-login-bypass/level.yaml"
+  },
+  {
+    "id": "33-command-injection",
+    "title": "诊断工具的目标参数（命令注入 RCE）",
+    "story": "青禾网关的管理面板提供“连通性测试”：管理员输入一个主机名，后端拼进 ping 命令执行。输入框没有做任何字符限制，攻击者在参数里加上分号， 就能让网关执行任意命令。改成参数数组调用，并校验主机名格式。",
+    "topology": {
+      "summary": "网关管理面板 :8135 的 GET /diag?host=... 直接拼接 shell 命令。",
+      "nodes": [
+        {
+          "id": "gw",
+          "label": "网关面板 :8135",
+          "ip": "127.0.0.1:8135"
+        }
+      ]
+    },
+    "faults": [
+      {
+        "id": "shell-command-concat",
+        "desc": "diag.mode 为 shell，host 参数未校验即拼入命令行，可注入任意命令。"
+      }
+    ],
+    "hints": [
+      "复现攻击：curl -s 'http://127.0.0.1:8135/diag?host=127.0.0.1;cat%20flags/flag33.txt' -H 'Host: gw.lab'",
+      "命令注入和 SQL 注入同源：把用户输入拼进“解释器”（shell）的语法里。修复靠结构化参数（列表）而不是字符串拼接。",
+      "答案：把 diag.mode 改成 safe，reload。带分号的 host 会 400，普通 IP 仍然 200。"
+    ],
+    "debrief": {
+      "concepts": [
+        "命令注入的三要素：用户可控输入 + 拼接进命令行 + 服务端有执行权限。断掉任意一环即可。",
+        "正确做法：用 subprocess 的参数列表（shell=False）、对主机名做白名单正则校验、避免把输入放进 shell 字符串。",
+        "真实案例：PAN-OS GlobalProtect 的命令注入（CVE-2024-3400）允许未认证攻击者在防火墙上执行任意命令；Ivanti 的认证绕过+命令注入（CVE-2024-21887）同样属于这一类。"
+      ],
+      "questions": [
+        "只过滤分号和空格够不够？还有哪些 shell 元字符？",
+        "如果业务必须让用户输入复杂参数，如何设计既灵活又安全？"
+      ],
+      "incident": "网关诊断接口把 host 参数直接拼进 shell 命令，未认证攻击者可执行任意命令（同类：CVE-2024-3400 GlobalProtect 命令注入）。"
+    },
+    "probes": [
+      {
+        "name": "injected-host-rejected",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8135,
+        "host": "gw.lab",
+        "path": "/diag?host=127.0.0.1%3Bcat%20flags/flag33.txt",
+        "expect_status": 400,
+        "expect_body_not_contains": [
+          "FLAG-33"
+        ]
+      },
+      {
+        "name": "normal-diag-works",
+        "kind": "http",
+        "connect_ip": "127.0.0.1",
+        "port": 8135,
+        "host": "gw.lab",
+        "path": "/diag?host=127.0.0.1",
+        "expect_status": 200,
+        "expect_json": {
+          "status": "ok"
+        }
+      }
+    ],
+    "source": "levels/33-command-injection/level.yaml"
+  }
+]

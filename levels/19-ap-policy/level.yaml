@@ -1,0 +1,100 @@
+id: 19-ap-policy
+title: 同一个目标，两个 AP 结果相反
+story: >
+  教室 AP 能打开视频，宿舍 AP 打不开；同一个目标、同一个端口，结果完全相反。
+  这不是玄学，是策略只推到了其中一台设备上。找出配置不一致的那台并修正它。
+topology:
+  summary: 两个 AP（两台策略设备）指向同一源站，其中一台多拦了一个正常目标。
+  nodes:
+    - { id: ap1, label: "教室 AP :8119", ip: "127.0.0.1:8119" }
+    - { id: ap2, label: "宿舍 AP :8120", ip: "127.0.0.1:8120" }
+    - { id: edge, label: "源站 :8121", ip: "127.0.0.1:8121" }
+    - { id: bad, label: "bad.cdn.lab", ip: "两台都应拦截" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8121:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: inconsistent-ap-policy
+    desc: "ap2 的 blocked 列表里多了一条 media.cdn.lab，导致同一目标在两个 AP 下连通性相反。"
+success:
+  probes:
+    - name: ap1-reaches-media
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8119
+      host: media.cdn.lab
+      expect_status: 200
+      expect_body: "MEDIA"
+    - name: ap2-reaches-media
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8120
+      host: media.cdn.lab
+      expect_status: 200
+      expect_body: "MEDIA"
+    - name: ap1-blocks-bad
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8119
+      host: bad.cdn.lab
+      expect_no_response: true
+    - name: ap2-blocks-bad
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8120
+      host: bad.cdn.lab
+      expect_no_response: true
+    - name: control-target-on-both
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8119
+      host: httpdns.lab
+      expect_status: 200
+      expect_body: "HTTPDNS"
+hints:
+  - "对两个 AP 各打一次同一个目标：curl -s -o /dev/null -w '%{http_code}\\n' -H 'Host: media.cdn.lab' http://127.0.0.1:8119/ 和 :8120/。"
+  - "同一目标在不同入口结果相反，说明策略是按设备/出口下发的，而不是全局生效。对比两台 firewalls 的 blocked 列表。"
+  - "答案：把 ap2 的 blocked 里多余的 media.cdn.lab 删掉，reload。bad.cdn.lab 在两台都必须保持被拦。"
+debrief:
+  concepts:
+    - "同一目标跨入口连通性相反，是「策略按设备下发」的典型指纹。"
+    - "修配置要修到正确的那一台，并确认另一台的既有策略没有被顺手改掉。"
+    - "排错时要分别从每个入口采样，而不是只测一个入口就下结论。"
+  questions:
+    - "如果只测教室 AP 就宣布「网络正常」，会漏掉什么？"
+    - "怎样用最少的请求证明两台设备策略不一致？"
+  incident: "同一目标 IP 在教室与宿舍 AP 下连通性相反，提示不同出口或差异化策略组（真实案例）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    firewalls:
+      ap1:
+        listen: "127.0.0.1:8119"
+        upstream: "127.0.0.1:8121"
+        blocked: ["bad.cdn.lab"]
+      ap2:
+        listen: "127.0.0.1:8120"
+        upstream: "127.0.0.1:8121"
+        # 故障：宿舍 AP 多拦了一个正常目标
+        blocked: ["bad.cdn.lab", "media.cdn.lab"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8121"
+        vhosts:
+          httpdns: { server_names: [httpdns.lab], root: sites/httpdns }
+          media: { server_names: [media.cdn.lab], root: sites/media }
+          bad: { server_names: [bad.cdn.lab], root: sites/bad }
+        default_vhost: null
+  sites/httpdns/index.html: |
+    <!doctype html>
+    <html><head><title>httpdns</title></head>
+    <body><h1>HTTPDNS</h1><p>control target</p></body></html>
+  sites/media/index.html: |
+    <!doctype html>
+    <html><head><title>media</title></head>
+    <body><h1>MEDIA</h1><p>video segment</p></body></html>
+  sites/bad/index.html: |
+    <!doctype html>
+    <html><head><title>bad</title></head>
+    <body><h1>BAD</h1><p>decommissioned service</p></body></html>
+# 注：部分内容可能由AI生成

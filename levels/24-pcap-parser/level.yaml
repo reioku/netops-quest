@@ -1,0 +1,169 @@
+id: 24-pcap-parser
+title: 修好你的抓包解析器
+story: >
+  你拿到一份抓包和一份自研解析器。解析器能跑完、不报错，但输出的 SNI 是空的。
+  用字节守恒和偏移基准把它修好，让解析结果能对上真实流量。
+topology:
+  summary: 离线分析：capture.pcap 里有一条 TCP 流，TLS ClientHello 被拆在两个段里。
+  nodes:
+    - { id: pcap, label: "capture.pcap", ip: "RAW IP 链路类型" }
+    - { id: analyzer, label: "analyze.py", ip: "重组基准算错" }
+services: []
+faults:
+  - id: wrong-reassembly-base
+    desc: "analyze.py 用 SYN 的 ISN 作为客户端流基准，正确基准应是 ISN+1，导致首段被丢弃。"
+success:
+  probes:
+    - name: parser-extracts-sni
+      kind: script
+      run:
+        - ["python", "make_capture.py"]
+        - ["python", "analyze.py", "capture.pcap"]
+      expect_json:
+        host: video.cdn.lab
+        records: 1
+hints:
+  - "先跑 python make_capture.py 生成 capture.pcap，再跑 python analyze.py capture.pcap 看输出。"
+  - "TCP 重组的基准：SYN 的 seq 是 ISN，第一个数据字节在 ISN+1。基准用错，首段偏移就是 1，直接被丢弃。"
+  - "答案：把 analyze.py 里的 base = isn 改成 base = isn + 1，重新运行，输出应为 host=video.cdn.lab。"
+debrief:
+  concepts:
+    - "TCP 重组必须选对基准：客户端方向用 ISN+1，服务端方向用 SYN-ACK 的 seq+1。"
+    - "解析后要校验字节守恒：剩余字节必须为 0，否则帧边界算错了。"
+    - "解析器必须配一个合成 pcap 生成器做端到端自测，否则「没报错但结果是空」很难发现。"
+  questions:
+    - "为什么客户端方向基准是 ISN+1 而不是 ISN？"
+    - "如果握手消息跨了三个 TCP 段，解析顺序应该怎么安排？"
+  incident: "自研流量解析器因重组基准错误，输出「解析成功但字段为空」，差点写成错误结论。"
+workspace:
+  make_capture.py: |
+    """生成一份合成抓包：一条 TCP 流，TLS ClientHello 被拆成两个段。"""
+    import socket
+    import struct
+
+
+    def client_hello(host: str) -> bytes:
+        name = host.encode()
+        sni_body = struct.pack("!H", len(name) + 3) + b"\x00" + struct.pack("!H", len(name)) + name
+        ext = struct.pack("!HH", 0, len(sni_body)) + sni_body
+        body = (b"\x03\x03" + b"\x11" * 32 + b"\x00"
+                + struct.pack("!H", 2) + b"\x13\x01"
+                + b"\x01\x00"
+                + struct.pack("!H", len(ext)) + ext)
+        handshake = b"\x01" + struct.pack("!I", len(body))[1:] + body
+        return b"\x16\x03\x01" + struct.pack("!H", len(handshake)) + handshake
+
+
+    def packet(seq: int, ack: int, flags: int, payload: bytes) -> bytes:
+        tcp = struct.pack("!HHIIBBHHH", 12345, 443, seq, ack, 5 << 4, flags, 65535, 0, 0) + payload
+        total = 20 + len(tcp)
+        ip = struct.pack("!BBHHHBBH4s4s", 0x45, 0, total, 1, 0x4000, 64, 6, 0,
+                         socket.inet_aton("10.0.0.1"), socket.inet_aton("10.0.0.2"))
+        return ip + tcp
+
+
+    def main() -> None:
+        stream = client_hello("video.cdn.lab")
+        isn = 1000
+        packets = [
+            packet(isn, 0, 0x02, b""),                       # SYN
+            packet(isn + 1, 1, 0x18, stream[:10]),           # 第一段
+            packet(isn + 11, 1, 0x18, stream[10:]),          # 第二段
+        ]
+        out = struct.pack("<IHHiIII", 0xA1B2C3D4, 2, 4, 0, 0, 65535, 101)
+        ts = 1700000000
+        for raw in packets:
+            out += struct.pack("<IIII", ts, 0, len(raw), len(raw)) + raw
+            ts += 1
+        with open("capture.pcap", "wb") as fh:
+            fh.write(out)
+        print(f"wrote capture.pcap stream_bytes={len(stream)}")
+
+
+    if __name__ == "__main__":
+        main()
+  analyze.py: |
+    """解析 capture.pcap：重组 TCP 流并提取 TLS ClientHello 的 SNI。"""
+    import json
+    import struct
+    import sys
+
+
+    def packets(path: str):
+        data = open(path, "rb").read()
+        pos = 24
+        while pos + 16 <= len(data):
+            _ts, _us, incl, _orig = struct.unpack("<IIII", data[pos:pos + 16])
+            pos += 16
+            yield data[pos:pos + incl]
+            pos += incl
+
+
+    def tcp_stream(path: str):
+        segs = []
+        isn = None
+        for raw in packets(path):
+            if len(raw) < 40:
+                continue
+            ihl = (raw[0] & 0x0F) * 4
+            total = struct.unpack("!H", raw[2:4])[0]
+            tcp = raw[ihl:total]
+            if len(tcp) < 20:
+                continue
+            _sport, _dport, seq, _ack, offset_byte = struct.unpack("!HHIIB", tcp[:13])
+            flags = tcp[13]
+            payload = tcp[(offset_byte >> 4) * 4:]
+            if flags & 0x02 and not payload:
+                isn = seq
+            elif payload:
+                segs.append((seq, payload))
+        return isn, segs
+
+
+    def parse_sni(stream: bytes) -> str:
+        if len(stream) < 5 or stream[0] != 0x16:
+            return ""
+        handshake = stream[5:]
+        if len(handshake) < 4 or handshake[0] != 0x01:
+            return ""
+        body = handshake[4:]
+        pos = 34
+        pos += 1 + body[pos]
+        pos += 2 + struct.unpack("!H", body[pos:pos + 2])[0]
+        pos += 1 + body[pos]
+        pos += 2
+        while pos + 4 <= len(body):
+            ext_type, ext_len = struct.unpack("!HH", body[pos:pos + 4])
+            pos += 4
+            if ext_type == 0:
+                name_len = struct.unpack("!H", body[pos + 3:pos + 5])[0]
+                return body[pos + 5:pos + 5 + name_len].decode()
+            pos += ext_len
+        return ""
+
+
+    def main() -> None:
+        isn, segs = tcp_stream(sys.argv[1])
+        base = isn  # BUG：客户端流基准应为 ISN + 1
+        buf = bytearray()
+        for seq, payload in sorted(segs):
+            offset = seq - base
+            if offset < 0 or offset > len(buf):
+                continue
+            buf[offset:offset + len(payload)] = payload
+        print(json.dumps({"host": parse_sni(bytes(buf)),
+                          "records": 1 if buf else 0,
+                          "bytes": len(buf)}))
+
+
+    if __name__ == "__main__":
+        main()
+  README.txt: |
+    任务：
+      1. python make_capture.py        生成 capture.pcap
+      2. python analyze.py capture.pcap 查看解析结果
+
+    现象：解析器不报错，但 host 是空的、records 是 0。
+    要求：修到输出 {"host": "video.cdn.lab", "records": 1, ...}。
+    提示：问题在 TCP 重组的偏移基准，不在 TLS 解析。
+# 注：部分内容可能由AI生成

@@ -1,0 +1,85 @@
+id: 02-dns-blackhole
+title: DNS 轮询里的黑洞 IP
+story: 'app.lab 配了两条 A 记录做轮询。用户说"有时候打不开，刷新一下又好了"。 你要解释为什么时好时坏，并且让客户端稳定访问——不许改宿主 DNS。
+
+  '
+topology:
+  summary: 实验DNS返回两个A记录，其中 127.0.0.2 是黑洞（没有服务）。
+  nodes:
+  - id: dns
+    label: 实验 DNS 127.0.0.1:5353
+    ip: 127.0.0.1:5353
+  - id: good
+    label: 好节点 127.0.0.1:8082
+    ip: 127.0.0.1:8082
+  - id: blackhole
+    label: 黑洞 127.0.0.2:8082
+    ip: 127.0.0.2:8082
+services:
+- name: dns
+  image: coredns/coredns:1.11.3
+  ports:
+  - 127.0.0.1:5353:53/udp
+  config: dns/Corefile
+- name: edge
+  image: nginx:1.27-alpine
+  ports:
+  - 127.0.0.1:8082:80
+  config: nginx/nginx.conf
+faults:
+- id: blackhole-a-record
+  desc: app.lab 的两条 A 记录里，127.0.0.2 上没有任何服务。
+success:
+  probes:
+  - name: dns-only-good-a
+    kind: dns
+    host: app.lab
+    port: 5353
+    expect_answers:
+    - 127.0.0.1
+    expect_answer_count: 1
+    docker:
+      connect_ip: dns
+      port: 53
+      in_lab: true
+      expect_answers:
+      - 10.66.0.10
+  - name: blackhole-really-unreachable
+    kind: tcp
+    connect_ip: 127.0.0.2
+    port: 8082
+    expect_connect_fail: true
+    docker:
+      connect_ip: 10.66.0.250
+      port: 80
+      in_lab: true
+  - name: pinned-good-ip-works
+    kind: http
+    host: app.lab
+    port: 8082
+    path: /health
+    expect_status: 200
+    expect_body: OK
+hints:
+- 先 dig @127.0.0.1 -p 5353 app.lab，看看返回几条 A 记录。再分别用 curl --resolve app.lab:8082:127.0.0.1 和 :127.0.0.2
+  各试一次。
+- 两条 A 记录 → 客户端每次解析可能拿到不同 IP → 一个通一个不通 → 表现为'时好时坏'。这是 DNS 轮询，不是负载均衡。
+- 答案：编辑 lab.yaml，把 dns.records.app.lab 里的 127.0.0.2 摘掉（只留好节点），再 reload。--resolve/hosts 只是排查手段，不是修复。
+debrief:
+  concepts:
+  - 多条 A 记录 = 客户端自己挑一个，没有健康检查。
+  - TTL 决定坏记录还会被缓存多久。
+  - --resolve / hosts 覆盖只影响本机解析，是排查手段，不是修复。
+  questions:
+  - 如果好节点也挂了，--resolve 还能救你吗？
+  - 为什么'刷新一下就好了'反而说明问题出在解析层？
+  incident: 多 A 记录局部故障：一个节点下线但 DNS 没摘，用户随机失败。
+workspace:
+  lab.yaml: "# 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。\ndns:\n  listen: \"127.0.0.1:5353\"\n  records:\n    #\
+    \ 故障在这里：第二条 A 记录指向黑洞 127.0.0.2\n    app.lab: [\"127.0.0.1\", \"127.0.0.2\"]\n\nedge:\n  http:\n  \
+    \  listen: \"127.0.0.1:8082\"\n    vhosts:\n      app:\n        server_names: [app.lab]\n        root:\
+    \ sites/app\n    default_vhost: null\n"
+  sites/app/health: 'OK
+
+    '
+# 注：部分内容可能由AI生成

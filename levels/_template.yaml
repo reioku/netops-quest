@@ -1,0 +1,45 @@
+id: 00-template
+title: 关卡标题
+story: >
+  一句话剧情：谁遇到了什么现象，你要在什么约束下把它修好。
+topology:
+  summary: 一句话拓扑。
+  nodes:
+    - { id: edge, label: "edge", ip: "127.0.0.1:8090" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8090:80"] }
+faults:
+  - id: some-fault
+    desc: "初始注入的故障，一句话说清。"
+success:
+  probes:
+    - name: example-http
+      kind: http
+      host: example.lab
+      port: 8090
+      expect_status: 200
+      expect_body: "OK"
+workspace:
+  lab.yaml: |
+    # 玩家可编辑的实验配置（回退模式读它；Docker 模式改 nginx.conf 等）
+    edge:
+      http:
+        listen: "127.0.0.1:8090"
+        vhosts:
+          app: { server_names: [example.lab], root: sites/app }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><body><h1>OK</h1></body></html>
+
+hints:
+  - "第一条提示：先观察什么。"
+  - "第二条提示：往哪个方向查。"
+  - "最后一条：直接给答案（扣星）。"
+debrief:
+  concepts:
+    - "知识点 1"
+  questions:
+    - "复盘问题 1"
+  incident: "对应现实哪类事故"
+# 注：部分内容可能由AI生成

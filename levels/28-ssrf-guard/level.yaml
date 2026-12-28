@@ -1,0 +1,75 @@
+id: 28-ssrf-guard
+title: 抓取器能打内网（SSRF）
+story: >
+  AI 助手的网页抓取器接受任意 URL，没有任何主机白名单。
+  它可以替攻击者访问内网地址，把内部页面内容返回出去。给它加上白名单。
+topology:
+  summary: /fetch?url=... 无主机限制，可访问 127.0.0.1 这类内网目标。
+  nodes:
+    - { id: edge, label: "抓取器 :8129", ip: "127.0.0.1:8129" }
+    - { id: internal, label: "内网页面", ip: "127.0.0.1:8129/secret" }
+    - { id: public, label: "允许抓取的站点", ip: "localhost:8129/" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8129:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: no-host-allowlist
+    desc: "fetcher.allowed_hosts 为空，任何主机都能被抓取，包括回环地址。"
+success:
+  probes:
+    - name: internal-target-blocked
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8129
+      host: fetch.lab
+      path: /fetch?url=http://127.0.0.1:8129/secret
+      expect_status: 403
+    - name: allowed-target-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8129
+      host: fetch.lab
+      path: /fetch?url=http://localhost:8129/
+      expect_status: 200
+      expect_json: { status: 200 }
+hints:
+  - "curl -s 'http://127.0.0.1:8129/fetch?url=http://127.0.0.1:8129/secret' -H 'Host: fetch.lab'"
+  - "SSRF 的本质：攻击者借你的服务去访问他本来访问不到的目标。白名单要按主机名（必要时含端口）严格匹配。"
+  - "答案：把 fetcher.allowed_hosts 改成 [localhost]，reload；注意 127.0.0.1 与 localhost 是不同写法，别把它们混为一谈。"
+debrief:
+  concepts:
+    - "任何接受用户 URL 的服务都要做 SSRF 防护：协议、主机、端口、重定向都要管。"
+    - "白名单要按解析后的目标判断，注意 localhost/127.0.0.1/0.0.0.0 等变体。"
+    - "云环境下还要防 169.254.169.254 元数据接口。"
+  questions:
+    - "只禁 127.0.0.1 够不够？还有哪些等价写法？"
+    - "如果白名单站点被攻破并返回 302 到内网，会怎样？"
+  incident: "AI 抓取器无主机白名单，可被用来访问内网资源（SSRF，AI 应用新型攻击面）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8129"
+        vhosts:
+          fetch:
+            server_names: [fetch.lab]
+            # 故障：没有主机白名单
+            fetcher: { allowed_hosts: [] }
+          public:
+            server_names: [public.lab, localhost]
+            root: sites/public
+          internal:
+            server_names: [internal.lab]
+            root: sites/internal
+        default_vhost: null
+  sites/public/index.html: |
+    <!doctype html>
+    <html><head><title>public</title></head>
+    <body><h1>PUBLIC</h1><p>allowed to fetch</p></body></html>
+  sites/internal/index.html: |
+    <!doctype html>
+    <html><head><title>internal</title></head>
+    <body><h1>INTERNAL</h1><p>should never be fetched</p></body></html>
+  sites/internal/secret.html: |
+    SECRET-INTERNAL-DATA
+# 注：部分内容可能由AI生成

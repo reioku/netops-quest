@@ -1,0 +1,87 @@
+:root {
+  --bg: #0f1419;
+  --panel: #161c24;
+  --panel-2: #1c242e;
+  --line: #2a3541;
+  --text: #e6edf3;
+  --muted: #8b98a5;
+  --accent: #4c8dff;
+  --ok: #3fb950;
+  --bad: #f85149;
+  --warn: #d29922;
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font: 14px/1.55 -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;
+  height: 100vh; display: flex; flex-direction: column; overflow: hidden;
+}
+header {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.brand { font-weight: 700; font-size: 16px; }
+.brand .sub { font-weight: 400; color: var(--muted); font-size: 12px; margin-left: 8px; }
+.toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+button {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 12px; cursor: pointer; font-size: 13px;
+}
+button:hover { border-color: var(--accent); }
+button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+button.ghost { background: transparent; }
+button:disabled { opacity: .5; cursor: not-allowed; }
+select {
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 6px; padding: 6px 8px; font-size: 13px;
+}
+.badge {
+  font-size: 12px; padding: 3px 8px; border-radius: 999px;
+  background: var(--panel-2); border: 1px solid var(--line); color: var(--muted);
+}
+main {
+  flex: 1; display: grid; grid-template-columns: 320px minmax(0, 1fr) 380px;
+  gap: 12px; padding: 12px; min-height: 0;
+}
+.left, .right { display: flex; flex-direction: column; gap: 12px; overflow-y: auto; min-height: 0; }
+.center { display: flex; min-height: 0; }
+.card {
+  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
+  padding: 12px 14px;
+}
+.card h2 { margin: 0 0 8px; font-size: 13px; letter-spacing: .04em; color: var(--muted); text-transform: uppercase; }
+.muted { color: var(--muted); font-size: 12px; }
+.tag { background: var(--panel-2); border-radius: 999px; padding: 1px 8px; font-size: 11px; color: var(--muted); }
+#brief h1 { font-size: 17px; margin: 0 0 6px; }
+#brief .story { color: #c9d4e0; }
+#brief .faults { margin-top: 10px; }
+#brief .faults li { color: var(--warn); }
+#topology .node { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; border-bottom: 1px dashed var(--line); }
+#topology .node code { color: var(--accent); }
+#hints { padding-left: 18px; margin: 8px 0 0; }
+#hints li { margin-bottom: 6px; }
+
+.term-card { flex: 1; display: flex; flex-direction: column; min-height: 0; }
+.term-head { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.term-head span:first-child { font-size: 13px; color: var(--muted); }
+.term-head button { margin-left: auto; }
+#terminal { flex: 1; min-height: 0; background: #0b0f14; border-radius: 8px; padding: 6px; }
+
+#result .probe { border-left: 3px solid var(--line); padding: 6px 10px; margin-bottom: 8px; background: var(--panel-2); border-radius: 0 6px 6px 0; }
+#result .probe.ok { border-left-color: var(--ok); }
+#result .probe.bad { border-left-color: var(--bad); }
+#result .probe .name { font-weight: 600; }
+#result .probe pre { background: #0b0f14; padding: 8px; border-radius: 6px; overflow: auto; max-height: 220px; font-size: 12px; margin: 6px 0 0; }
+#result .stars { font-size: 18px; }
+#result .reason { color: #ffd7a8; font-size: 13px; }
+
+.files { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.files button { font-size: 12px; padding: 3px 8px; }
+#editor {
+  width: 100%; height: 260px; background: #0b0f14; color: var(--text);
+  border: 1px solid var(--line); border-radius: 6px; padding: 8px;
+  font: 12px/1.5 "Cascadia Code", Consolas, monospace; resize: vertical;
+}
+.row { display: flex; gap: 8px; margin-top: 8px; }
+details summary { cursor: pointer; color: var(--accent); font-size: 12px; margin-top: 4px; }
+/* 注：部分内容可能由AI生成 */

@@ -1,0 +1,70 @@
+id: 06-connect-tunnel
+title: 正向代理的 CONNECT 隧道
+story: >
+  办公网只允许通过正向代理出网。应用要通过 CONNECT 隧道访问 backend.lab:8087，
+  但代理的 ACL 是空的，所有 CONNECT 都被 403 拒绝。你要放行目标主机，让隧道真正建立。
+topology:
+  summary: 客户端 → 正向代理(8086) → CONNECT 隧道 → backend.lab(8087)。
+  nodes:
+    - { id: proxy, label: "正向代理 :8086", ip: "127.0.0.1:8086" }
+    - { id: backend, label: "backend.lab", ip: "127.0.0.1:8087" }
+    - { id: dns, label: "实验 DNS", ip: "127.0.0.1:5356" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8087:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: empty-connect-acl
+    desc: "forward_proxy.allow_connect 是空列表，任何 CONNECT 都会被 403 拒绝。"
+success:
+  probes:
+    - name: connect-tunnel-works
+      kind: connect
+      connect_ip: 127.0.0.1
+      port: 8086
+      target: backend.lab:8087
+      host: backend.lab
+      expect_status: 200
+      expect_body: "BACKEND"
+    - name: backend-directly-reachable
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8087
+      host: backend.lab
+      expect_status: 200
+      expect_body: "BACKEND"
+hints:
+  - "先确认后端本身是好的：curl -v -H 'Host: backend.lab' http://127.0.0.1:8087/"
+  - "CONNECT 是正向代理建隧道的动词：客户端先发 CONNECT host:port，代理回 200 后才开始转发字节。现在代理回的是什么？"
+  - "答案：在 lab.yaml 的 forward_proxy.allow_connect 里加上 backend.lab，然后 reload。"
+debrief:
+  concepts:
+    - "正向代理代表客户端出网，CONNECT 用于建立 TCP 隧道（HTTPS 就是这么过的）。"
+    - "反向代理代表服务端收请求；两者方向相反，排错时先分清你在哪一侧。"
+    - "代理的 ACL 按 CONNECT 目标主机放行，空 ACL = 全拒。"
+  questions:
+    - "为什么 HTTPS 必须用 CONNECT，而不能让代理直接读请求行？"
+    - "CONNECT 返回 200 之后，代理还能看到里面的内容吗？"
+  incident: "代理 ACL 漏配：新服务无法通过企业代理出网，应用层报 403 而不是超时。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    forward_proxy:
+      listen: "127.0.0.1:8086"
+      # 故障：ACL 为空，所有 CONNECT 都被拒绝
+      allow_connect: []
+
+    dns:
+      listen: "127.0.0.1:5356"
+      records:
+        backend.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8087"
+        vhosts:
+          backend: { server_names: [backend.lab], root: sites/backend }
+        default_vhost: null
+  sites/backend/index.html: |
+    <!doctype html>
+    <html><head><title>backend</title></head>
+    <body><h1>BACKEND</h1><p>served through a CONNECT tunnel</p></body></html>
+# 注：部分内容可能由AI生成

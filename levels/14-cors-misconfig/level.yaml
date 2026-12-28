@@ -1,0 +1,65 @@
+id: 14-cors-misconfig
+title: 反射 Origin 的 CORS
+story: >
+  接口为了"省事"把请求里的 Origin 原样反射进 Access-Control-Allow-Origin，
+  还允许携带凭据。任意网站都能以用户身份读你的接口数据。收紧它。
+topology:
+  summary: vhost 反射任意 Origin 并允许凭据，浏览器同源策略被绕过。
+  nodes:
+    - { id: edge, label: "API :8102", ip: "127.0.0.1:8102" }
+    - { id: evil, label: "https://evil.com", ip: "任意 Origin 都被放行" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8102:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: reflected-cors
+    desc: "cors.reflect_origin = true 且 allow_credentials = true，任意 Origin 都能带凭据读数据。"
+success:
+  probes:
+    - name: api-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8102
+      host: api.lab
+      expect_status: 200
+      expect_body: "API"
+    - name: cors-not-permissive
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8102
+      host: api.lab
+      headers: { Origin: "https://evil.com" }
+      expect_status: 200
+      expect_header_not:
+        access-control-allow-origin: ["*", "https://evil.com"]
+        access-control-allow-credentials: ["true"]
+hints:
+  - "curl -s -D - -H 'Origin: https://evil.com' http://127.0.0.1:8102/ | grep -i access-control"
+  - "反射 Origin + 允许凭据 = 任意站点都能以登录用户身份读响应。CORS 不是认证机制。"
+  - "答案：把 cors 改成 { allow_origins: [https://app.lab], allow_credentials: false }，reload。"
+debrief:
+  concepts:
+    - "CORS 是浏览器端的放松机制，不是服务端鉴权。"
+    - "反射 Origin 且 Allow-Credentials: true 等于向任意站点开放用户数据。"
+    - "正确做法：Origin 白名单，且非必要不开凭据模式。"
+  questions:
+    - "为什么 Access-Control-Allow-Origin: * 和 credentials 不能同时生效？"
+    - "预检请求（OPTIONS）在这里应该怎么处理？"
+  incident: "CORS 配置错误导致用户数据被第三方站点读取（多起银行/社交平台真实案例）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8102"
+        vhosts:
+          api:
+            server_names: [api.lab]
+            root: sites/api
+            # 故障：反射任意 Origin，并允许携带凭据
+            cors: { reflect_origin: true, allow_credentials: true }
+        default_vhost: null
+  sites/api/index.html: |
+    <!doctype html>
+    <html><head><title>api</title></head>
+    <body><h1>API</h1><p>{"user":"logged-in"}</p></body></html>
+# 注：部分内容可能由AI生成

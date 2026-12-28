@@ -1,0 +1,84 @@
+id: 29-order-import-rce
+title: 订单导入的旧格式（反序列化 RCE）
+story: >
+  青禾商城的运营后台支持批量导入订单。为了兼容老客户端，接口同时接受
+  JSON 和 pickle 两种格式，而且 allow_pickle 被打开了。攻击者只要构造一段
+  序列化数据，就能在服务器上执行命令、读走数据。把不安全的格式关掉，
+  只保留 JSON，并保证正常订单还能导入。
+topology:
+  summary: 运营后台 :8131 的 POST /import 接受 pickle 反序列化输入。
+  nodes:
+    - { id: shop, label: "运营后台 :8131", ip: "127.0.0.1:8131" }
+services:
+  - { name: shop, image: "python:3.12-alpine", ports: ["127.0.0.1:8131:8080"] }
+faults:
+  - id: pickle-enabled
+    desc: "import.allow_pickle 为 true，/import 会反序列化用户提供的 pickle 数据。"
+success:
+  probes:
+    - name: malicious-pickle-rejected
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8131
+      host: shop.lab
+      method: POST
+      path: /import
+      headers: { Content-Type: application/json }
+      body: '{"format":"pickle","data":"X19pbXBvcnRfXygnb3MnKS5zeXN0ZW0oJ2NhdCAvZmxhZycp"}'
+      expect_status: 400
+      expect_body_not_contains: ["FLAG-29"]
+    - name: json-import-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8131
+      host: shop.lab
+      method: POST
+      path: /import
+      headers: { Content-Type: application/json }
+      body: '{"format":"json","orders":[{"id":1},{"id":2}]}'
+      expect_status: 200
+      expect_json: { status: imported, count: 2 }
+hints:
+  - "先看看接口自述：curl -s http://127.0.0.1:8131/ -H 'Host: shop.lab'"
+  - "反序列化的本质：把“数据”当成“代码”执行。pickle 尤其危险，官方文档明确警告不要反序列化不可信输入。先在 lab.yaml 里找到 import 配置。"
+  - "答案：把 shop 这个 vhost 下的 import.allow_pickle 改成 false，执行 reload；恶意 pickle 会返回 400，JSON 订单仍然 200。"
+debrief:
+  concepts:
+    - "反序列化漏洞的通用形态：应用把用户可控的字节流还原成对象，构造的 payload 在还原过程中触发危险调用。"
+    - "Python pickle 不提供任何安全边界，官方文档明确要求只对可信数据使用；Java 原生反序列化、YAML 反序列化同理。"
+    - "真实案例：React Server Components 的 Flight 协议反序列化 RCE（CVE-2025-55182，CVSS 10.0，未授权即可利用）。"
+    - "修复优先级：能不用危险格式就不用；必须兼容时，做类型白名单、限制可反序列化类、隔离反序列化进程。"
+  questions:
+    - "只校验 Content-Type 或文件后缀，能挡住 pickle 攻击吗？"
+    - "如果业务确实需要 pickle 兼容老客户端，还有哪些纵深防御手段？"
+  incident: "运营后台为兼容老客户端开启 pickle 导入，攻击者构造恶意序列化数据实现未授权 RCE（同类：CVE-2025-55182 RSC 反序列化 RCE）。"
+workspace:
+  README.md: |
+    # 青禾商城 · 运营后台
+
+    订单批量导入接口：`POST /import`，请求体为 JSON：
+
+    ```json
+    {"format": "json", "orders": [{"id": 1}]}
+    ```
+
+    为兼容老客户端，服务端还支持 `format: "pickle"`：把 pickle 字节流
+    base64 编码后放在 `data` 字段。当前配置 `import.allow_pickle: true`。
+
+    请在 `lab.yaml` 中调整配置，然后执行 `reload` 生效。
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8131"
+        vhosts:
+          shop:
+            server_names: [shop.lab]
+            app: order_import
+            flag_file: flags/flag29.txt
+            import:
+              # 故障：允许反序列化用户提交的 pickle 数据
+              allow_pickle: true
+        default_vhost: shop
+  flags/flag29.txt: |
+    FLAG-29-pickle-rce

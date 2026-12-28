@@ -1,0 +1,65 @@
+id: 13-path-traversal
+title: alias 少了斜杠，文件被读走
+story: >
+  站点把 /static 映射到磁盘目录，但路径拼接没做规范化。
+  有人用 ../ 读到了站点根目录外的 secret。把它堵上。
+topology:
+  summary: vhost 开启 unsafe_path_join，/static/../../secret.txt 可以逃出根目录。
+  nodes:
+    - { id: edge, label: "站点 :8101", ip: "127.0.0.1:8101" }
+    - { id: secret, label: "站点根目录外的 secret.txt", ip: "sites/secret.txt" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8101:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: unsafe-path-join
+    desc: "路径拼接未规范化，../ 可以逃出站点根目录读取任意文件。"
+success:
+  probes:
+    - name: homepage-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8101
+      host: app.lab
+      expect_status: 200
+      expect_body: "APP"
+    - name: traversal-blocked
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8101
+      host: app.lab
+      path: /../secret.txt
+      expect_status: 404
+      expect_body_not_contains: ["TOPSECRET"]
+hints:
+  - "curl --path-as-is -s http://127.0.0.1:8101/../secret.txt 注意 --path-as-is，否则 curl 会帮你把 .. 折叠掉。"
+  - "路径穿越的根因是：把用户输入的路径直接拼到磁盘路径上，且没有做规范化 + 根目录包含检查。"
+  - "答案：把 lab.yaml 里的 unsafe_path_join 改成 false，reload 后请求必须返回 404。"
+debrief:
+  concepts:
+    - "路径穿越（Path Traversal）靠 ../ 逃出预期目录。"
+    - "防法：规范化后再检查是否仍在根目录内，或用 chroot/沙箱。"
+    - "curl 默认会折叠 ..，测试时要用 --path-as-is 才能复现。"
+  questions:
+    - "URL 编码（%2e%2e%2f）能不能绕过只过滤 ../ 的补丁？"
+    - "除了读文件，路径穿越还可能造成写入、覆盖，怎么防？"
+  incident: "alias/路径拼接配置错误导致目录穿越，敏感文件被读取（CVE-2017-7529 同类问题）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8101"
+        vhosts:
+          app:
+            server_names: [app.lab]
+            root: sites/app
+            # 故障：路径拼接不做规范化，允许 ../ 逃逸
+            unsafe_path_join: true
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>static files live here</p></body></html>
+  sites/secret.txt: |
+    TOPSECRET: do not serve this file
+# 注：部分内容可能由AI生成

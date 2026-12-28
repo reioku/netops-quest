@@ -1,0 +1,327 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://netops-quest.local/schemas/level.json",
+  "title": "NetOps Quest level",
+  "type": "object",
+  "required": [
+    "id",
+    "title",
+    "story",
+    "topology",
+    "faults",
+    "success",
+    "hints",
+    "debrief",
+    "workspace"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[0-9]{2}-[a-z0-9-]+$"
+    },
+    "title": {
+      "type": "string",
+      "minLength": 1
+    },
+    "story": {
+      "type": "string",
+      "minLength": 1
+    },
+    "topology": {
+      "type": "object",
+      "required": [
+        "summary",
+        "nodes"
+      ],
+      "properties": {
+        "summary": {
+          "type": "string"
+        },
+        "nodes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": [
+              "id",
+              "label"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "label": {
+                "type": "string"
+              },
+              "ip": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      }
+    },
+    "services": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "image"
+        ],
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "image": {
+            "type": "string"
+          },
+          "ports": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "config": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "faults": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": [
+          "id",
+          "desc"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "desc": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "success": {
+      "type": "object",
+      "required": [
+        "probes"
+      ],
+      "properties": {
+        "probes": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": [
+              "name",
+              "kind"
+            ],
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "kind": {
+                "enum": [
+                  "tcp",
+                  "http",
+                  "https",
+                  "dns",
+                  "connect",
+                  "script"
+                ]
+              },
+              "host": {
+                "type": "string"
+              },
+              "sni": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 65535
+              },
+              "connect_ip": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              },
+              "timeout": {
+                "type": "number",
+                "exclusiveMinimum": 0
+              },
+              "expect_status": {
+                "type": "integer"
+              },
+              "expect_body": {
+                "type": "string"
+              },
+              "expect_connect_fail": {
+                "type": "boolean"
+              },
+              "expect_tls_verify": {
+                "type": "boolean"
+              },
+              "ca": {
+                "type": "string"
+              },
+              "expect_cert_cn": {
+                "type": "string"
+              },
+              "expect_cert_san": {
+                "type": "string"
+              },
+              "expect_answers": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect_answer_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "target": {
+                "type": "string",
+                "description": "connect 探针：CONNECT 目标 host:port"
+              },
+              "repeat": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 50,
+                "description": "http 探针：连续请求次数，全部满足才算通过"
+              },
+              "expect_ttl_max": {
+                "type": "integer",
+                "minimum": 0,
+                "description": "dns 探针：允许的最大 TTL 秒数"
+              },
+              "docker": {
+                "type": "object",
+                "description": "Docker 后端下的覆盖项（可含 in_lab/connect_ip/port 等）"
+              },
+              "expect_body_not_contains": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "响应体不得包含这些片段（如攻击者可控的 Host）"
+              },
+              "expect_header_not": {
+                "type": "object",
+                "description": "响应头不得等于这些值，如 access-control-allow-origin"
+              },
+              "expect_proxy_status": {
+                "type": "integer",
+                "description": "connect 探针：期望的代理响应码（默认 200）"
+              },
+              "headers": {
+                "type": "object",
+                "description": "探针额外请求头，如 Origin"
+              },
+              "qtype": {
+                "type": "integer",
+                "description": "dns 探针：查询类型，默认 1(A)，2=NS"
+              },
+              "expect_ns_names": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "expect_axfr": {
+                "type": "string",
+                "enum": [
+                  "refused",
+                  "allowed"
+                ]
+              },
+              "expect_header_contains": {
+                "type": "object"
+              },
+              "expect_json": {
+                "type": "object",
+                "description": "script 探针：输出 JSON 的期望字段子集"
+              },
+              "run": {
+                "type": "array",
+                "items": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "description": "script 探针：依次执行的命令"
+              },
+              "method": {
+                "type": "string",
+                "enum": [
+                  "GET",
+                  "POST",
+                  "HEAD"
+                ]
+              },
+              "body": {
+                "type": "string",
+                "description": "http 探针：请求体（自动带 JSON 头与长度）"
+              },
+              "expect_cname": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "hints": {
+      "type": "array",
+      "minItems": 3,
+      "maxItems": 3,
+      "items": {
+        "type": "string"
+      }
+    },
+    "debrief": {
+      "type": "object",
+      "required": [
+        "concepts",
+        "questions",
+        "incident"
+      ],
+      "properties": {
+        "concepts": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "questions": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "incident": {
+          "type": "string"
+        }
+      }
+    },
+    "workspace": {
+      "type": "object",
+      "description": "玩家 workspace 的初始文件（相对路径 → 内容）",
+      "additionalProperties": {
+        "type": "string"
+      }
+    }
+  }
+}

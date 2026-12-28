@@ -1,0 +1,77 @@
+id: 27-mcp-auth
+title: MCP 服务把危险工具也暴露了
+story: >
+  你给 AI 助手接了一个 MCP 服务，它没有鉴权，还把 exec 这样的危险工具一起列了出来。
+  任何能访问到它的人都能调用。收紧它：先鉴权，再只暴露安全工具。
+topology:
+  summary: /mcp 无鉴权，tools 列表里包含 exec。
+  nodes:
+    - { id: edge, label: "MCP :8128", ip: "127.0.0.1:8128" }
+    - { id: tools, label: "read_status / exec", ip: "exec 必须下线" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8128:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: open-mcp
+    desc: "mcp.auth_required = false 且 tools 暴露 exec，等于把远程执行能力开放出去。"
+success:
+  probes:
+    - name: no-token-rejected
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8128
+      host: mcp.lab
+      method: POST
+      path: /mcp
+      body: '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+      expect_status: 401
+    - name: dangerous-tool-not-listed
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8128
+      host: mcp.lab
+      method: POST
+      path: /mcp
+      headers: { Authorization: "Bearer mcp-lab-token" }
+      body: '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+      expect_status: 200
+      expect_json: { tools: ["read_status"] }
+    - name: safe-tool-call-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8128
+      host: mcp.lab
+      method: POST
+      path: /mcp
+      headers: { Authorization: "Bearer mcp-lab-token" }
+      body: '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"read_status"}}'
+      expect_status: 200
+      expect_json: { status: ok }
+hints:
+  - "curl -s -X POST http://127.0.0.1:8128/mcp -H 'Host: mcp.lab' -H 'Content-Type: application/json' -d '{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}'"
+  - "MCP 是 AI 调用外部工具的协议；工具就是新的攻击面。无鉴权 + 危险工具 = 远程执行。"
+  - "答案：把 auth_required 改成 true，并把 tools 收敛为 [read_status]，reload。"
+debrief:
+  concepts:
+    - "MCP 服务必须鉴权，工具列表就是权限边界。"
+    - "exec、shell、文件写入这类工具默认不应暴露给模型。"
+    - "工具调用要按最小权限设计，并记录审计日志。"
+  questions:
+    - "如果业务确实需要执行命令，MCP 应该怎样做隔离？"
+    - "工具描述本身会不会被用来诱导模型越权？"
+  incident: "MCP 服务无鉴权且暴露危险工具，等同于开放远程执行（AI 工具链新型风险）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8128"
+        vhosts:
+          mcp:
+            server_names: [mcp.lab]
+            mcp:
+              # 故障：没有鉴权，且暴露了危险工具
+              auth_required: false
+              token: "mcp-lab-token"
+              tools: ["read_status", "exec"]
+        default_vhost: null
+# 注：部分内容可能由AI生成

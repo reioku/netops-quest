@@ -1,0 +1,84 @@
+id: 18-egress-switch
+title: 换个出口就好了
+story: >
+  校园网出口把媒体目标丢了，但蜂窝出口完全正常。用户等不了网管，先切到可用出口恢复业务；
+  同时要能证明"校园网确实还在拦"，否则没法报修。
+topology:
+  summary: 客户端可配置出口（campus / cellular 两个代理），campus 阻断媒体目标。
+  nodes:
+    - { id: client, label: "客户端 :8118（/fetch）", ip: "127.0.0.1:8118" }
+    - { id: campus, label: "校园网出口 :8116", ip: "阻断 media.cdn.lab" }
+    - { id: cell, label: "蜂窝出口 :8117", ip: "127.0.0.1:8117" }
+    - { id: media, label: "媒体源站 :8115", ip: "127.0.0.1:8115" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8115:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: campus-blocks-media
+    desc: "campus 代理的 blocked_hosts 包含 media.cdn.lab，客户端默认走 campus，抓流失败。"
+success:
+  probes:
+    - name: client-fetch-succeeds
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8118
+      host: client.lab
+      path: /fetch
+      expect_status: 200
+      expect_body: "MEDIA"
+    - name: campus-still-blocks-media
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8116
+      host: media.cdn.lab:8115
+      expect_status: 403
+hints:
+  - "curl -s http://127.0.0.1:8118/fetch 看客户端拿到了什么；再直接 curl -x http://127.0.0.1:8116 http://media.cdn.lab:8115/ 验证校园网出口。"
+  - "换出口是临时绕过：它恢复业务，但不改变校园网仍在丢弃目标的事实。"
+  - "答案：把 lab.yaml 里 client.egress 从 campus 改成 cellular，reload。"
+debrief:
+  concepts:
+    - "换出口（热点/蜂窝/VPN）是最快的临时恢复手段，但要同时保留「原路径仍故障」的证据。"
+    - "客户端的出口选择是配置项，验证方式是真实抓取结果，而不是看配置写没写。"
+    - "报修时附上「同目标、不同出口」的对照，网管才能定位策略设备。"
+  questions:
+    - "为什么只证明蜂窝能看、不证明校园网仍拦，会让报修失去说服力？"
+    - "如果两个出口都失败，你的下一步对照应该怎么设计？"
+  incident: "校园网丢包期间用户切换热点/蜂窝恢复，同时保留对照证据用于报修（真实案例）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5360"
+      records:
+        media.cdn.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8115"
+        vhosts:
+          media: { server_names: [media.cdn.lab], root: sites/media }
+        default_vhost: null
+
+    forward_proxies:
+      campus:
+        listen: "127.0.0.1:8116"
+        allow_connect: []
+        # 故障：校园网出口丢弃媒体目标
+        blocked_hosts: ["media.cdn.lab"]
+      cellular:
+        listen: "127.0.0.1:8117"
+        allow_connect: []
+
+    client:
+      listen: "127.0.0.1:8118"
+      # 故障：客户端默认走被拦的校园网出口
+      egress: campus
+      proxies:
+        campus: "127.0.0.1:8116"
+        cellular: "127.0.0.1:8117"
+      target: "http://media.cdn.lab:8115/"
+  sites/media/index.html: |
+    <!doctype html>
+    <html><head><title>media</title></head>
+    <body><h1>MEDIA</h1><p>fetched through the selected egress</p></body></html>
+# 注：部分内容可能由AI生成

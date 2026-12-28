@@ -1,0 +1,83 @@
+id: 03-sni-routing
+title: SNI 选证书
+story: '同一个 443 端口要同时服务 alpha.lab 和 beta.lab。证书是两张自签证书， 现在浏览器访问 beta 报证书错误，访问 alpha 却正常。你要让两个域名都不报错。
+
+  '
+topology:
+  summary: 一张 443 端口、两张证书，TLS 握手时客户端用 SNI 自报家门，服务端据此选证书。
+  nodes:
+  - id: edge
+    label: TLS :8443
+    ip: 127.0.0.1:8443
+  - id: alpha
+    label: alpha.lab → certs/alpha
+    ip: SNI alpha.lab
+  - id: beta
+    label: beta.lab → ?
+    ip: SNI beta.lab
+services:
+- name: edge
+  image: nginx:1.27-alpine
+  ports:
+  - 127.0.0.1:8443:443
+  config: nginx/nginx.conf
+faults:
+- id: beta-wrong-cert
+  desc: SNI 路由表里 beta.lab 被配成了 alpha 的证书，域名与证书不匹配。
+success:
+  probes:
+  - name: alpha-sni-ok
+    kind: https
+    host: alpha.lab
+    sni: alpha.lab
+    port: 8443
+    ca: certs/lab-ca.pem
+    expect_tls_verify: true
+    expect_cert_cn: alpha.lab
+    expect_status: 200
+    expect_body: ALPHA
+  - name: beta-sni-ok
+    kind: https
+    host: beta.lab
+    sni: beta.lab
+    port: 8443
+    ca: certs/lab-ca.pem
+    expect_tls_verify: true
+    expect_cert_cn: beta.lab
+    expect_status: 200
+    expect_body: BETA
+hints:
+- openssl s_client -connect 127.0.0.1:8443 -servername beta.lab -CAfile certs/lab-ca.pem 看看拿到的是谁的证书。
+- SNI 是 ClientHello 里明文的 server_name，服务端在握手阶段就靠它选证书。看 workspace/lab.yaml 的 edge.https.sni 映射。
+- 答案：把 beta.lab 的 cert/key 改成 certs/beta.pem 和 certs/beta-key.pem，然后 reload。
+debrief:
+  concepts:
+  - SNI 在 TLS ClientHello 里明文携带，握手前就决定用哪张证书。
+  - Host 头是加密后应用层再说一次名字，两者可以不一致——这正是排错关键。
+  - 一个 IP 一个 443 可以服务成千上万个域名，全靠 SNI。
+  questions:
+  - 如果客户端不发 SNI，服务端会回哪张证书？
+  - SNI 和 Host 不一致时，浏览器最终按哪个校验证书？
+  incident: SNI 路由错配：新增域名忘了配证书映射，用户看到别的域名的证书。
+workspace:
+  lab.yaml: "# 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。\ndns:\n  listen: \"127.0.0.1:5354\"\n  records:\n    alpha.lab:\
+    \ [\"127.0.0.1\"]\n    beta.lab: [\"127.0.0.1\"]\n\nedge:\n  http:\n    listen: \"127.0.0.1:8083\"\
+    \n    vhosts:\n      alpha: { server_names: [alpha.lab], root: sites/alpha }\n      beta: { server_names:\
+    \ [beta.lab], root: sites/beta }\n    default_vhost: null\n  https:\n    listen: \"127.0.0.1:8443\"\
+    \n    # SNI → 证书映射。故障：beta 用的是 alpha 的证书\n    sni:\n      alpha.lab: { cert: certs/alpha.pem, key:\
+    \ certs/alpha-key.pem }\n      beta.lab: { cert: certs/alpha.pem, key: certs/alpha-key.pem }\n"
+  sites/alpha/index.html: '<!doctype html>
+
+    <html><head><title>alpha</title></head>
+
+    <body><h1>ALPHA</h1><p>alpha over TLS</p></body></html>
+
+    '
+  sites/beta/index.html: '<!doctype html>
+
+    <html><head><title>beta</title></head>
+
+    <body><h1>BETA</h1><p>beta over TLS</p></body></html>
+
+    '
+# 注：部分内容可能由AI生成

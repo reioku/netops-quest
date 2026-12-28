@@ -1,0 +1,17 @@
+# Python / runtime
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Local lab state and generated certificates (private keys!)
+var/
+certs/*.pem
+
+# Local archives, downloaded release packages, editor/OS files
+archives/
+share/
+.DS_Store
+Thumbs.db
+*.log

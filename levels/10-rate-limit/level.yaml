@@ -1,0 +1,56 @@
+id: 10-rate-limit
+title: 429 与 retry-after
+story: >
+  网关给接口配了限流：60 秒只允许 2 次请求。一次正常的页面刷新打出 5 个请求，
+  后 3 个全变 429。你要读懂 429 和 retry-after，把限流调到能承受正常突发。
+topology:
+  summary: 同一客户端 60 秒内超过 2 次请求就被 429，正常突发需要 5 次。
+  nodes:
+    - { id: edge, label: "网关 :8094", ip: "127.0.0.1:8094" }
+    - { id: api, label: "api.lab", ip: "限流 2 次/60 秒" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8094:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: rate-limit-too-low
+    desc: "rate_limit 为 2 次/60 秒，正常突发流量会被打成 429。"
+success:
+  probes:
+    - name: burst-of-five-not-throttled
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8094
+      host: api.lab
+      repeat: 5
+      expect_status: 200
+      expect_body: "API"
+hints:
+  - "连续打几次：for i in 1 2 3 4 5; do curl -s -o /dev/null -w '%{http_code}\\n' -H 'Host: api.lab' http://127.0.0.1:8094/; done"
+  - "看 429 响应头里的 retry-after 和 x-reject-reason：它们告诉你被谁拒、多久后重试。"
+  - "答案：把 lab.yaml 里 rate_limit 改成 { limit: 100, per_seconds: 60 }（能承受正常突发），然后 reload。"
+debrief:
+  concepts:
+    - "429 = 请求太多，语义是「稍后重试」，不是「你没权限」（那是 401/403）。"
+    - "retry-after 告诉客户端多久后重试；x-request-id 用于让运维定位这一次请求。"
+    - "402 是计费/配额语义，和 429 的临时限流不是一回事。"
+  questions:
+    - "客户端收到 429 应该立刻重试还是等待？按什么策略退避？"
+    - "限流阈值应该按什么数据来定？"
+  incident: "限流误伤：阈值拍脑袋，正常流量被打成 429。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8094"
+        vhosts:
+          api:
+            server_names: [api.lab]
+            root: sites/api
+            # 故障：60 秒只允许 2 次，正常突发会被 429
+            rate_limit: { limit: 2, per_seconds: 60 }
+        default_vhost: null
+  sites/api/index.html: |
+    <!doctype html>
+    <html><head><title>api</title></head>
+    <body><h1>API</h1><p>rate limited endpoint</p></body></html>
+# 注：部分内容可能由AI生成

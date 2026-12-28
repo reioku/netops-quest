@@ -1,0 +1,8 @@
+# 只写版本范围，让 pip 优先选择与当前 Python 匹配的预编译 wheel
+# （固定死小版本会导致新 Python 上无 wheel，从而触发 Rust/C 编译）
+fastapi>=0.115,<1
+uvicorn>=0.34,<1
+websockets>=13,<17
+pyyaml>=6.0,<7
+pydantic>=2.10,<3
+cryptography>=44,<47

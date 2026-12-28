@@ -1,0 +1,80 @@
+id: 05-proxy-upstream
+title: 反向代理按 Host 分流，上游挂了
+story: 'api.lab 走 nginx 反向代理转发到两个上游之一。用户报 502。 你要判断是"上游挂了"还是"代理配错了"，然后切到备用上游恢复服务。
+
+  '
+topology:
+  summary: nginx 按 Host 把 api.lab 转给 primary 上游（已宕机），backup 上游健康。
+  nodes:
+  - id: edge
+    label: 反代 :8085
+    ip: 127.0.0.1:8085
+  - id: primary
+    label: primary 上游（挂）
+    ip: 127.0.0.1:8090
+  - id: backup
+    label: backup 上游（好）
+    ip: 127.0.0.1:8091
+services:
+- name: edge
+  image: nginx:1.27-alpine
+  ports:
+  - 127.0.0.1:8085:80
+  config: nginx/nginx.conf
+- name: backup
+  image: nginx:1.27-alpine
+  ports:
+  - 127.0.0.1:8091:80
+  config: backup/nginx.conf
+faults:
+- id: primary-upstream-down
+  desc: primary 上游进程不存在（连接被拒绝），代理把 502 原样抛给用户。
+success:
+  probes:
+  - name: api-via-backup
+    kind: http
+    host: api.lab
+    port: 8085
+    expect_status: 200
+    expect_body: BACKUP-UPSTREAM
+  - name: primary-is-really-down
+    kind: tcp
+    connect_ip: 127.0.0.1
+    port: 8090
+    expect_connect_fail: true
+    docker:
+      connect_ip: 10.66.0.250
+      port: 80
+      in_lab: true
+  - name: unknown-host-still-404
+    kind: http
+    host: nope.lab
+    port: 8085
+    expect_status: 404
+hints:
+- 'curl -v -H ''Host: api.lab'' http://127.0.0.1:8085/ 看状态码；再 curl -v http://127.0.0.1:8091/ 直接打上游。'
+- 502 = 代理收到了请求但上游连不上/回错了。先分清是代理配置错（404/421）还是上游故障（502/504）。
+- 答案：把 lab.yaml 里 edge.http.vhosts.api.proxy_to 从 primary 改成 backup，然后 reload。
+debrief:
+  concepts:
+  - 反向代理代表服务端收请求，按 Host/路径分流到不同 upstream。
+  - 502/504 通常是上游问题，404/421 更可能是代理路由配错。
+  - 切备用上游是止血，根因仍要修 primary 并加健康检查。
+  questions:
+  - 怎么用 curl 一次性区分'代理挂了'和'上游挂了'？
+  - 如果 backup 也挂了，反代应该返回什么？
+  incident: 上游故障与路由误判：502 时先怀疑代理配置，实际是后端进程没了。
+workspace:
+  lab.yaml: "# 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。\nedge:\n  http:\n    listen: \"127.0.0.1:8085\"\n    vhosts:\n\
+    \      # 故障：api.lab 被转发到已经不存在的 primary 上游\n      api: { server_names: [api.lab], proxy_to: primary\
+    \ }\n    default_vhost: null\n\n# upstream 定义：有 root 的会真实启动一个 HTTP 服务；没有 root 的就是一个\"死端口\"\nupstreams:\n\
+    \  primary: { listen: \"127.0.0.1:8090\" }\n  backup: { listen: \"127.0.0.1:8091\", root: sites/backup\
+    \ }\n"
+  sites/backup/index.html: '<!doctype html>
+
+    <html><head><title>backup</title></head>
+
+    <body><h1>BACKUP-UPSTREAM</h1><p>served by backup upstream</p></body></html>
+
+    '
+# 注：部分内容可能由AI生成

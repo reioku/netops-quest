@@ -1,0 +1,70 @@
+id: 11-acl-bypass
+title: 后缀匹配的 ACL 绕过
+story: >
+  正向代理只放行 backend.lab。安全同学说"evil-backend.lab 也能过"，
+  你不信——直到你亲手用 CONNECT 打了一次。找出代理 ACL 的匹配缺陷并修好它。
+topology:
+  summary: 代理用后缀匹配判断 CONNECT 目标，evil-backend.lab 会命中 backend.lab。
+  nodes:
+    - { id: proxy, label: "正向代理 :8096", ip: "127.0.0.1:8096" }
+    - { id: backend, label: "backend.lab", ip: "127.0.0.1:8097" }
+    - { id: evil, label: "evil-backend.lab", ip: "应当被拒绝" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8097:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: suffix-acl
+    desc: "forward_proxy.match = suffix，用 endswith 判断目标主机，evil-backend.lab 会被放行。"
+success:
+  probes:
+    - name: legit-backend-allowed
+      kind: connect
+      connect_ip: 127.0.0.1
+      port: 8096
+      target: backend.lab:8097
+      host: backend.lab
+      expect_status: 200
+      expect_body: "BACKEND"
+    - name: lookalike-host-denied
+      kind: connect
+      connect_ip: 127.0.0.1
+      port: 8096
+      target: evil-backend.lab:8097
+      expect_proxy_status: 403
+hints:
+  - "先确认正常目标能过：代理对 backend.lab 的 CONNECT 回什么？"
+  - "看 lab.yaml 里 forward_proxy.match。后缀匹配意味着 host.endswith('backend.lab')，evil-backend.lab 也满足。"
+  - "答案：把 match 改成 exact（或者改成按 '.' 分段精确匹配），reload 后 evil-backend.lab 必须被拒绝。"
+debrief:
+  concepts:
+    - "字符串后缀匹配不是域名匹配：evil-backend.lab 以 backend.lab 结尾。"
+    - "正确的做法是精确匹配，或按 '.' 切分后逐标签比较。"
+    - "安全设备的「看起来能过」和「真的能过」之间，差一次真实请求。"
+  questions:
+    - "还有哪些常见的字符串匹配陷阱（前缀、包含、大小写）？"
+    - "如果 ACL 要支持子域，应该怎么写才不会被绕过？"
+  incident: "ACL 绕过：代理/防火墙规则用后缀匹配，攻击者注册相似域名穿过边界。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    forward_proxy:
+      listen: "127.0.0.1:8096"
+      allow_connect: ["backend.lab"]
+      # 故障：后缀匹配，evil-backend.lab 也会命中
+      match: suffix
+
+    dns:
+      listen: "127.0.0.1:5357"
+      records:
+        backend.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8097"
+        vhosts:
+          backend: { server_names: [backend.lab], root: sites/backend }
+        default_vhost: null
+  sites/backend/index.html: |
+    <!doctype html>
+    <html><head><title>backend</title></head>
+    <body><h1>BACKEND</h1><p>allowed by ACL</p></body></html>
+# 注：部分内容可能由AI生成

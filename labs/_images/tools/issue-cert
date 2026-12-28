@@ -1,0 +1,22 @@
+#!/bin/sh
+# 用法: issue-cert --cn api.sub.lab.local --san api.sub.lab.local --out certs/api-sub.pem
+set -e
+CN=""; OUT=""; SANS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --cn) CN="$2"; shift 2;;
+    --san) SANS="$SANS,DNS:$2"; shift 2;;
+    --out) OUT="$2"; shift 2;;
+    *) shift;;
+  esac
+done
+[ -z "$SANS" ] && SANS="DNS:$CN"
+mkdir -p "$(dirname "$OUT")"
+openssl req -x509 -newkey rsa:2048 -nodes -days 365 -keyout "${OUT%.pem}-key.pem" \
+  -out "$OUT" -subj "/CN=$CN" -addext "subjectAltName=$SANS" \
+  -CA certs/lab-ca.pem -CAkey certs/lab-ca-key.pem 2>/dev/null || \
+openssl req -newkey rsa:2048 -nodes -keyout "${OUT%.pem}-key.pem" -out /tmp/req.pem \
+  -subj "/CN=$CN" -addext "subjectAltName=$SANS"
+openssl x509 -req -in /tmp/req.pem -CA certs/lab-ca.pem -CAkey certs/lab-ca-key.pem \
+  -days 365 -out "$OUT" -copy_extensions copy 2>/dev/null
+echo "已签发: $OUT (CN=$CN SAN=$SANS)"

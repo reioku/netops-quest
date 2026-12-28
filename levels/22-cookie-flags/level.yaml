@@ -1,0 +1,62 @@
+id: 22-cookie-flags
+title: Cookie 少了两个属性
+story: >
+  应用会话 Cookie 只有 HttpOnly，没有 Secure，也没有 SameSite。
+  在 HTTPS 上这会让会话标识更容易被窃取或被跨站带上。把属性补齐。
+topology:
+  summary: Set-Cookie 缺 Secure / SameSite，应用层取证时一眼可见。
+  nodes:
+    - { id: edge, label: "应用 :8124", ip: "127.0.0.1:8124" }
+    - { id: cookie, label: "JSESSIONID", ip: "缺 Secure / SameSite" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8124:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: weak-cookie
+    desc: "cookie.secure = false 且未设置 same_site，Set-Cookie 缺少安全属性。"
+success:
+  probes:
+    - name: app-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8124
+      host: app.lab
+      expect_status: 200
+      expect_body: "APP"
+    - name: cookie-has-secure-and-samesite
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8124
+      host: app.lab
+      expect_header_contains:
+        set-cookie: ["Secure", "SameSite=Lax"]
+hints:
+  - "curl -sSI -H 'Host: app.lab' http://127.0.0.1:8124/ | grep -i set-cookie"
+  - "Secure 让 Cookie 只走 HTTPS；SameSite 限制跨站携带。缺一个，会话被窃取或被 CSRF 利用的风险就上升。"
+  - "答案：把 cookie 改成 { name: JSESSIONID, secure: true, same_site: Lax }，reload。"
+debrief:
+  concepts:
+    - "Set-Cookie 的属性是安全语义的一部分，不是可选项。"
+    - "Secure 防明文泄露；SameSite 防跨站携带；HttpOnly 防 JS 读取。"
+    - "应用层取证要读属性，而不是只看「有没有 Set-Cookie」。"
+  questions:
+    - "为什么只加 HttpOnly 不够？"
+    - "SameSite=Lax 和 Strict 的区别是什么？"
+  incident: "会话 Cookie 缺 Secure/SameSite，应用层取证即可发现（资产测绘真实发现）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8124"
+        vhosts:
+          app:
+            server_names: [app.lab]
+            root: sites/app
+            # 故障：缺少 Secure 与 SameSite
+            cookie: { name: JSESSIONID, secure: false, same_site: null }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>session cookie demo</p></body></html>
+# 注：部分内容可能由AI生成

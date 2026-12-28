@@ -1,0 +1,30 @@
+id: P1
+title: 自己实现一个权威 DNS
+probes:
+  - name: a-record
+    kind: dns
+    host: app.project.lab
+    port: 5390
+    expect_answers: ["127.0.0.1"]
+  - name: cname-record
+    kind: dns
+    host: alias.project.lab
+    port: 5390
+    expect_cname: ["app.project.lab"]
+  - name: ns-set
+    kind: dns
+    host: project.lab
+    port: 5390
+    qtype: 2
+    expect_ns_names: ["ns1.project.lab", "ns2.project.lab"]
+  - name: ttl-bounded
+    kind: dns
+    host: app.project.lab
+    port: 5390
+    expect_ttl_max: 60
+  - name: axfr-refused
+    kind: dns
+    host: project.lab
+    port: 5390
+    expect_axfr: refused
+# 注：部分内容可能由AI生成

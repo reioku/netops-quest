@@ -1,0 +1,66 @@
+id: 25-ai-gateway
+title: AI 网关没有鉴权
+story: >
+  团队刚上线一个 AI 网关，任何人不带 API Key 就能调用 /v1/chat，费用和配额全无保护。
+  把鉴权补上，同时保证合法 Key 仍然可用。
+topology:
+  summary: /v1/chat 接受任意请求，Authorization 未校验。
+  nodes:
+    - { id: edge, label: "AI 网关 :8126", ip: "127.0.0.1:8126" }
+    - { id: key, label: "API Key", ip: "sk-lab-123" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8126:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: no-auth
+    desc: "ai_gateway.auth_required = false，任何客户端都能调用推理接口。"
+success:
+  probes:
+    - name: no-key-rejected
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8126
+      host: ai.lab
+      method: POST
+      path: /v1/chat
+      body: '{"prompt": "hello"}'
+      expect_status: 401
+    - name: valid-key-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8126
+      host: ai.lab
+      method: POST
+      path: /v1/chat
+      headers: { Authorization: "Bearer sk-lab-123" }
+      body: '{"prompt": "hello"}'
+      expect_status: 200
+      expect_json: { model: lab-1 }
+hints:
+  - "curl -s -o /dev/null -w '%{http_code}\\n' -X POST http://127.0.0.1:8126/v1/chat -H 'Host: ai.lab' -H 'Content-Type: application/json' -d '{\"prompt\":\"hi\"}'"
+  - "AI 网关是新的高价值入口：没有鉴权就等于把算力和数据开放给所有人。"
+  - "答案：把 ai_gateway.auth_required 改成 true，reload；合法 Key 是 sk-lab-123。"
+debrief:
+  concepts:
+    - "AI 接口必须鉴权，且密钥不能出现在响应、日志或错误信息里。"
+    - "鉴权之外还要有配额与限流，否则合法 Key 也会被刷爆。"
+    - "上线前用无 Key、错 Key、对 Key 三种请求各打一次。"
+  questions:
+    - "为什么错误信息里不能回显请求里的 Key？"
+    - "如果 Key 泄露，除了轮换还应该做什么？"
+  incident: "AI 网关未鉴权，推理接口被任意调用（AI 应用上线常见事故）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8126"
+        vhosts:
+          gateway:
+            server_names: [ai.lab]
+            ai_gateway:
+              # 故障：没有鉴权
+              auth_required: false
+              api_keys: ["sk-lab-123"]
+              model: "lab-1"
+        default_vhost: null
+# 注：部分内容可能由AI生成

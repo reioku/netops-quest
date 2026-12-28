@@ -1,0 +1,85 @@
+id: 17-target-drop
+title: 同一个端口，两种命运
+story: >
+  网关只对部分目标丢包：同一个 80 端口上，httpdns 一连就通，媒体 CDN 一个握手都完不成。
+  更糟的是，这条策略本意只是拦一个下线服务，却因为后缀匹配把正常媒体也拦了。
+  用对照实验定位它，再把过宽的策略收窄。
+topology:
+  summary: firewall 按目标丢包（不是按端口）；blocked 采用后缀匹配，误伤 media.cdn.lab。
+  nodes:
+    - { id: fw, label: "中间盒 :8105", ip: "127.0.0.1:8105" }
+    - { id: edge, label: "源站 :8106", ip: "127.0.0.1:8106" }
+    - { id: httpdns, label: "httpdns.lab（对照）", ip: "应当 100% 可达" }
+    - { id: media, label: "media.cdn.lab", ip: "应当可达" }
+    - { id: bad, label: "bad.cdn.lab（下线服务）", ip: "应当继续被拦" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8106:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: stale-suffix-policy
+    desc: "firewall.blocked = [cdn.lab] 且 match = suffix，正常媒体目标 media.cdn.lab 被一并丢弃。"
+success:
+  probes:
+    - name: control-target-reachable
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8105
+      host: httpdns.lab
+      expect_status: 200
+      expect_body: "HTTPDNS"
+    - name: media-restored
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8105
+      host: media.cdn.lab
+      expect_status: 200
+      expect_body: "MEDIA"
+    - name: decommissioned-target-still-blocked
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8105
+      host: bad.cdn.lab
+      expect_no_response: true
+hints:
+  - "同一个端口打两个目标：先 curl -s -o /dev/null -w '%{http_code}\\n' -H 'Host: httpdns.lab' http://127.0.0.1:8105/，再换成 media.cdn.lab 试一次。"
+  - "一个通、一个完全没响应，说明丢弃是按目标做的，不是端口被封。看 lab.yaml 里 firewall 的 blocked 和 match。"
+  - "答案：把 blocked 改成 [bad.cdn.lab] 并把 match 改成 exact，reload 后 media 恢复、bad 仍然被拦。"
+debrief:
+  concepts:
+    - "目标级丢弃的指纹：同端口下控制目标 100% 可达，媒体目标 0 握手、0 字节。"
+    - "策略写宽了就是故障：本意拦一个下线服务，后缀匹配却把正常业务一起拦掉。"
+    - "修策略必须同时验证「该通的通、该断的断」，否则只是把问题换了个地方。"
+  questions:
+    - "如果只验证 media 恢复、不验证 bad 仍被拦，会有什么风险？"
+    - "怎么用一组对照请求证明「不是端口问题」？"
+  incident: "校园网选择性丢弃视频 CDN 目标：同 80 端口 httpdns 全通、媒体节点全灭（真实案例）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    firewall:
+      listen: "127.0.0.1:8105"
+      upstream: "127.0.0.1:8106"
+      # 故障：本意只拦下线服务，却用了后缀匹配，误伤正常媒体
+      blocked: ["cdn.lab"]
+      match: suffix
+
+    edge:
+      http:
+        listen: "127.0.0.1:8106"
+        vhosts:
+          httpdns: { server_names: [httpdns.lab], root: sites/httpdns }
+          media: { server_names: [media.cdn.lab], root: sites/media }
+          bad: { server_names: [bad.cdn.lab], root: sites/bad }
+        default_vhost: null
+  sites/httpdns/index.html: |
+    <!doctype html>
+    <html><head><title>httpdns</title></head>
+    <body><h1>HTTPDNS</h1><p>control target on the same port</p></body></html>
+  sites/media/index.html: |
+    <!doctype html>
+    <html><head><title>media</title></head>
+    <body><h1>MEDIA</h1><p>video segment</p></body></html>
+  sites/bad/index.html: |
+    <!doctype html>
+    <html><head><title>bad</title></head>
+    <body><h1>BAD</h1><p>decommissioned service</p></body></html>
+# 注：部分内容可能由AI生成

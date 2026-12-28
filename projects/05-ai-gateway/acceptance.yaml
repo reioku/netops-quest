@@ -1,0 +1,35 @@
+id: P5
+title: 带配额的 AI 网关
+probes:
+  - name: no-key-rejected
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5395
+    host: ai.project.lab
+    method: POST
+    path: /v1/chat
+    body: '{"prompt":"hi"}'
+    expect_status: 401
+  - name: valid-key-works-three-times
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5395
+    host: ai.project.lab
+    method: POST
+    path: /v1/chat
+    headers: { Authorization: "Bearer sk-project-1" }
+    body: '{"prompt":"hi"}'
+    repeat: 3
+    expect_status: 200
+    expect_json: { model: "project-model" }
+  - name: fourth-request-rate-limited
+    kind: http
+    connect_ip: 127.0.0.1
+    port: 5395
+    host: ai.project.lab
+    method: POST
+    path: /v1/chat
+    headers: { Authorization: "Bearer sk-project-1" }
+    body: '{"prompt":"hi"}'
+    expect_status: 429
+# 注：部分内容可能由AI生成

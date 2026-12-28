@@ -1,0 +1,78 @@
+id: 01-host-vhost
+title: 一个 IP，两个站
+story: '同事把 alpha 和 beta 两个站点塞进了同一台 nginx，只申请了一个 IP。 现在有人反馈"打开 beta 看到的是 alpha"，而老板的三分钟内要看到两个站都正常。
+
+  '
+topology:
+  summary: 一台 nginx，一个 127.0.0.1:8081，靠 Host 头分流两个虚拟主机。
+  nodes:
+  - id: edge
+    label: nginx (HTTP :8081)
+    ip: 127.0.0.1:8081
+  - id: alpha
+    label: 站点 alpha
+    ip: vhost alpha.lab
+  - id: beta
+    label: 站点 beta
+    ip: vhost beta.lab
+services:
+- name: edge
+  image: nginx:1.27-alpine
+  ports:
+  - 127.0.0.1:8081:80
+  config: nginx/nginx.conf
+faults:
+- id: default-swallow
+  desc: nginx 的 default_server 指向 alpha：任何未知 Host（包括 beta）都会被 alpha 吞掉。
+success:
+  probes:
+  - name: alpha-by-host
+    kind: http
+    host: alpha.lab
+    port: 8081
+    expect_status: 200
+    expect_body: ALPHA
+  - name: beta-by-host
+    kind: http
+    host: beta.lab
+    port: 8081
+    expect_status: 200
+    expect_body: BETA
+  - name: unknown-host-is-rejected
+    kind: http
+    host: unknown.lab
+    port: 8081
+    expect_status: 404
+hints:
+- '先用 curl -v http://127.0.0.1:8081/ 看看：不带 Host 时默认给了你哪个站？再对比 curl -v -H ''Host: beta.lab'' http://127.0.0.1:8081/'
+- 看 workspace 里的 lab.yaml：edge.http.vhosts 和 default_vhost。默认站点应该兜住未知 Host，而不是替 beta 回答。
+- 答案：把 default_vhost 改成 null（未知 Host 返回 404），并确认 beta 的 server_names 里是 beta.lab。改完执行 reload。
+debrief:
+  concepts:
+  - HTTP/1.1 一个 IP 可以承载无数站点，靠的是请求头里的 Host。
+  - Nginx 按 server_name 精确匹配；都不中就落到 default_server（第一个 server 块）。
+  - 陷阱：默认站点会吞掉所有未知 Host，让配置错误看起来像'串站'。
+  questions:
+  - 为什么浏览器地址栏里的域名会变成 Host 头？中间经过了几层？
+  - 如果有人直接用 IP 访问，nginx 会回哪个站？这一定是 bug 吗？
+  incident: 共享主机/默认站点吞流量：上线新域名忘了配 server_name，流量被默认站接走。
+workspace:
+  lab.yaml: "# 这是实验环境的配置（玩家可编辑）。改完执行 `reload` 生效。\nedge:\n  http:\n    listen: \"127.0.0.1:8081\"\n  \
+    \  vhosts:\n      alpha:\n        server_names: [alpha.lab]\n        root: sites/alpha\n      beta:\n\
+    \        server_names: [beta.lab]\n        root: sites/beta\n    # 故障在这里：未知 Host 被默认站点吞掉\n    default_vhost:\
+    \ alpha\n"
+  sites/alpha/index.html: '<!doctype html>
+
+    <html><head><title>alpha</title></head>
+
+    <body><h1>ALPHA</h1><p>This is the alpha site.</p></body></html>
+
+    '
+  sites/beta/index.html: '<!doctype html>
+
+    <html><head><title>beta</title></head>
+
+    <body><h1>BETA</h1><p>This is the beta site.</p></body></html>
+
+    '
+# 注：部分内容可能由AI生成

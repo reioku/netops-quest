@@ -1,0 +1,51 @@
+@echo off
+setlocal
+cd /d "%~dp0"
+title NetOps Quest - Lab Server
+
+set "VENV_PY=%~dp0.venv\Scripts\python.exe"
+if not exist "%VENV_PY%" (
+    echo [INFO] Local .venv not found, will use system Python 3.12 ^(64-bit^).
+    set "VENV_PY="
+    where py >nul 2>nul
+    if errorlevel 1 (
+        echo [ERROR] Python 3.12 ^(64-bit^) is required but not found.
+        echo         Install 64-bit Python 3.12 or run scripts\setup_env.ps1 first.
+        pause
+        exit /b 1
+    )
+)
+
+call :runpy -c "import fastapi, uvicorn, websockets, yaml, cryptography" >nul 2>nul
+if errorlevel 1 (
+    echo [INFO] Installing dependencies from requirements.txt ...
+    call :runpy -m pip install -r requirements.txt --prefer-binary
+    if errorlevel 1 (
+        echo [ERROR] Dependency installation failed. Check the messages above.
+        pause
+        exit /b 1
+    )
+)
+
+echo.
+echo  NetOps Quest is starting on http://127.0.0.1:8080
+echo  Browser will open automatically. Keep this window open while playing.
+echo  Press Ctrl+C to stop the server.
+echo.
+
+call :runpy -m game %*
+set "RC=%ERRORLEVEL%"
+if not "%RC%"=="0" (
+    echo.
+    echo [ERROR] Server exited with code %RC%. See the traceback above.
+    pause
+)
+endlocal & exit /b %RC%
+
+:runpy
+if defined VENV_PY (
+    "%VENV_PY%" %*
+) else (
+    py -3.12 %*
+)
+exit /b %ERRORLEVEL%

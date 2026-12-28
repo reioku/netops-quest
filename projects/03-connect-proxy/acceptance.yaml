@@ -1,0 +1,18 @@
+id: P3
+title: 自己实现一个 CONNECT 正向代理
+probes:
+  - name: connect-allowed
+    kind: connect
+    connect_ip: 127.0.0.1
+    port: 5393
+    target: 127.0.0.1:5394
+    host: backend.project.lab
+    expect_status: 200
+    expect_body: "BACKEND"
+  - name: connect-denied
+    kind: connect
+    connect_ip: 127.0.0.1
+    port: 5393
+    target: evil.project.lab:5394
+    expect_proxy_status: 403
+# 注：部分内容可能由AI生成

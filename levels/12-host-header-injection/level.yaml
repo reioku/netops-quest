@@ -1,0 +1,66 @@
+id: 12-host-header-injection
+title: Host 头能改掉重置链接
+story: >
+  应用用请求里的 Host 拼密码重置链接。攻击者只要伪造 Host，
+  就能让重置邮件里的链接指向自己的域名，拿走 token。修掉它。
+topology:
+  summary: /reset 用 Host 头拼绝对链接；未配置 canonical_host 时任何 Host 都会被回显。
+  nodes:
+    - { id: edge, label: "应用 :8098", ip: "127.0.0.1:8098" }
+    - { id: mail, label: "重置邮件链接", ip: "http://<Host>/reset?token=..." }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8098:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: reset-link-uses-host-header
+    desc: "password_reset 用请求 Host 拼接链接，且未配置 canonical_host，攻击者可控制链接域名。"
+success:
+  probes:
+    - name: reset-link-uses-canonical-host
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8098
+      host: app.lab
+      path: /reset
+      expect_status: 200
+      expect_body: "http://app.lab/reset"
+    - name: reset-link-not-attacker-controlled
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8098
+      host: evil.lab
+      path: /reset
+      expect_status: 200
+      expect_body_not_contains: ["evil.lab"]
+hints:
+  - "curl -s -H 'Host: evil.lab' http://127.0.0.1:8098/reset 看看链接里的域名是谁。"
+  - "Host 头是客户端可控的。任何拼进 URL、邮件、跳转的绝对地址都不能直接用它。"
+  - "答案：给 app 这个 vhost 配 canonical_host: app.lab，让链接用固定域名，reload。"
+debrief:
+  concepts:
+    - "Host 头由客户端发送，可被任意伪造，不能作为身份依据。"
+    - "密码重置链接、绝对跳转、缓存键都会受 Host 注入影响。"
+    - "修法：配置固定 canonical host，或只允许白名单 Host。"
+  questions:
+    - "除了重置链接，还有哪些地方会用到 Host 拼绝对地址？"
+    - "如果必须支持多域名，应该怎么校验 Host？"
+  incident: "Host 头注入：密码重置链接指向攻击者域名，token 被窃取。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8098"
+        vhosts:
+          app:
+            server_names: [app.lab]
+            root: sites/app
+            password_reset: true
+            # 故障：没有固定域名，链接直接用请求里的 Host
+            canonical_host: null
+        # 故障的一部分：应用是默认站点，任意 Host 都能打到它
+        default_vhost: app
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>password reset demo</p></body></html>
+# 注：部分内容可能由AI生成

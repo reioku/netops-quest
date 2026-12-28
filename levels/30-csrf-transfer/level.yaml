@@ -1,0 +1,94 @@
+id: 30-csrf-transfer
+title: 后台转账不需要确认（CSRF）
+story: >
+  青禾支付的商户后台只有“登录”这一道门：转账接口既不校验请求来源，
+  会话 Cookie 也没有 SameSite 属性。攻击者做一个诱导页面，管理员点一下，
+  钱就转到攻击者账户里。给转账加上来源校验，并收紧 Cookie。
+topology:
+  summary: 商户后台 :8132 的 POST /admin/transfer 无 CSRF 防护，Cookie 无 SameSite。
+  nodes:
+    - { id: bank, label: "商户后台 :8132", ip: "127.0.0.1:8132" }
+services:
+  - { name: bank, image: "python:3.12-alpine", ports: ["127.0.0.1:8132:8080"] }
+faults:
+  - id: no-csrf-defense
+    desc: "csrf.check_origin 为 false，SESSION Cookie 未设置 SameSite，跨站 POST 可直接转账。"
+success:
+  probes:
+    - name: cross-site-transfer-blocked
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8132
+      host: bank.lab
+      method: POST
+      path: /admin/transfer
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+        Cookie: SESSION=abc123
+        Origin: http://evil.lab
+      body: to=attacker&amount=999999
+      expect_status: 403
+    - name: same-origin-transfer-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8132
+      host: bank.lab
+      method: POST
+      path: /admin/transfer
+      headers:
+        Content-Type: application/x-www-form-urlencoded
+        Cookie: SESSION=abc123
+        Origin: http://bank.lab
+      body: to=merchant-2048&amount=100
+      expect_status: 200
+      expect_json: { status: ok }
+    - name: session-cookie-samesite
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8132
+      host: bank.lab
+      path: /admin
+      expect_status: 200
+      expect_header_contains: { Set-Cookie: ["SameSite=Lax"] }
+hints:
+  - "模拟攻击者页面发来的请求：curl -s -X POST http://127.0.0.1:8132/admin/transfer -H 'Host: bank.lab' -H 'Cookie: SESSION=abc123' -H 'Origin: http://evil.lab' -d 'to=attacker&amount=999999'"
+  - "CSRF 的根因是“浏览器会自动带上凭据”：服务端只认 Cookie，不认请求从哪个页面发来。修复要同时做两件事——校验 Origin/Referer，以及给 Cookie 加 SameSite。"
+  - "答案：在 bank 的 vhost 里把 csrf.check_origin 改为 true（allowed_origins 保持 http://bank.lab），并给 cookie 加 same_site: Lax，reload。"
+debrief:
+  concepts:
+    - "CSRF 利用的是浏览器自动携带凭据的行为，攻击者并不需要拿到用户的 Cookie。"
+    - "纵深防御：Origin/Referer 校验 + CSRF Token + SameSite Cookie 属性，三者取其二即可显著提高门槛。"
+    - "SameSite=Lax 允许顶级导航携带 Cookie，兼顾可用性；Strict 更严但可能影响从外部链接进入的登录态。"
+    - "真实案例：GetSimple CMS CE 的更新接口缺少 CSRF Token，管理员点开恶意页面即可触发下载并部署，最终链到 RCE（CVE-2026-56662）。"
+  questions:
+    - "只加 CSRF Token、不设 SameSite，还有哪些场景会被绕过？"
+    - "为什么 GET 请求不应该承担转账这类状态变更？"
+  incident: "支付后台转账接口缺少来源校验、会话 Cookie 无 SameSite，管理员被诱导点击后资金被转走（同类：CVE-2026-56662 CSRF 链到 RCE）。"
+workspace:
+  README.md: |
+    # 青禾支付 · 商户后台
+
+    - `GET /admin`：后台页面，会下发 `SESSION` Cookie。
+    - `POST /admin/transfer`：转账，表单字段 `to`、`amount`。
+
+    当前配置：`csrf.check_origin: false`，`cookie` 未设置 `same_site`。
+    请在 `lab.yaml` 中调整，然后执行 `reload` 生效。
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8132"
+        vhosts:
+          bank:
+            server_names: [bank.lab]
+            app: bank_admin
+            cookie:
+              name: SESSION
+              # 故障：没有 SameSite，跨站请求也会带上 Cookie
+            csrf:
+              # 故障：不校验请求来源
+              check_origin: false
+              allowed_origins: [http://bank.lab]
+        default_vhost: bank
+  flags/flag30.txt: |
+    FLAG-30-csrf-transfer

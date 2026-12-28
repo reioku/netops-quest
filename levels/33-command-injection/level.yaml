@@ -1,0 +1,70 @@
+id: 33-command-injection
+title: 诊断工具的目标参数（命令注入 RCE）
+story: >
+  青禾网关的管理面板提供“连通性测试”：管理员输入一个主机名，后端拼进
+  ping 命令执行。输入框没有做任何字符限制，攻击者在参数里加上分号，
+  就能让网关执行任意命令。改成参数数组调用，并校验主机名格式。
+topology:
+  summary: 网关管理面板 :8135 的 GET /diag?host=... 直接拼接 shell 命令。
+  nodes:
+    - { id: gw, label: "网关面板 :8135", ip: "127.0.0.1:8135" }
+services:
+  - { name: gw, image: "python:3.12-alpine", ports: ["127.0.0.1:8135:8080"] }
+faults:
+  - id: shell-command-concat
+    desc: "diag.mode 为 shell，host 参数未校验即拼入命令行，可注入任意命令。"
+success:
+  probes:
+    - name: injected-host-rejected
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8135
+      host: gw.lab
+      path: /diag?host=127.0.0.1%3Bcat%20flags/flag33.txt
+      expect_status: 400
+      expect_body_not_contains: ["FLAG-33"]
+    - name: normal-diag-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8135
+      host: gw.lab
+      path: /diag?host=127.0.0.1
+      expect_status: 200
+      expect_json: { status: ok }
+hints:
+  - "复现攻击：curl -s 'http://127.0.0.1:8135/diag?host=127.0.0.1;cat%20flags/flag33.txt' -H 'Host: gw.lab'"
+  - "命令注入和 SQL 注入同源：把用户输入拼进“解释器”（shell）的语法里。修复靠结构化参数（列表）而不是字符串拼接。"
+  - "答案：把 diag.mode 改成 safe，reload。带分号的 host 会 400，普通 IP 仍然 200。"
+debrief:
+  concepts:
+    - "命令注入的三要素：用户可控输入 + 拼接进命令行 + 服务端有执行权限。断掉任意一环即可。"
+    - "正确做法：用 subprocess 的参数列表（shell=False）、对主机名做白名单正则校验、避免把输入放进 shell 字符串。"
+    - "真实案例：PAN-OS GlobalProtect 的命令注入（CVE-2024-3400）允许未认证攻击者在防火墙上执行任意命令；Ivanti 的认证绕过+命令注入（CVE-2024-21887）同样属于这一类。"
+  questions:
+    - "只过滤分号和空格够不够？还有哪些 shell 元字符？"
+    - "如果业务必须让用户输入复杂参数，如何设计既灵活又安全？"
+  incident: "网关诊断接口把 host 参数直接拼进 shell 命令，未认证攻击者可执行任意命令（同类：CVE-2024-3400 GlobalProtect 命令注入）。"
+workspace:
+  README.md: |
+    # 青禾网关 · 诊断工具
+
+    `GET /diag?host=<目标>`：对目标做连通性测试，返回 ping 摘要。
+
+    当前配置 `diag.mode: shell`：host 直接拼进命令行。
+    请在 `lab.yaml` 中调整，然后执行 `reload` 生效。
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8135"
+        vhosts:
+          gw:
+            server_names: [gw.lab]
+            app: gateway_diag
+            flag_file: flags/flag33.txt
+            diag:
+              # 故障：字符串拼接 shell 命令
+              mode: shell
+        default_vhost: gw
+  flags/flag33.txt: |
+    FLAG-33-command-injection

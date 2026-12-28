@@ -1,0 +1,64 @@
+id: 08-dns-ttl
+title: 缓存与 TTL 的假象
+story: >
+  后端已经换到新地址，DNS 记录也改了，但用户还在打旧地址。
+  你发现旧记录的 TTL 是 300 秒——改对了也要等五分钟才生效。把记录改对，并把 TTL 降下来。
+topology:
+  summary: cache.lab 的旧记录指向 127.0.0.3（已下线）且 TTL 300 秒。
+  nodes:
+    - { id: dns, label: "实验 DNS", ip: "127.0.0.1:5356" }
+    - { id: old, label: "旧地址（已下线）", ip: "127.0.0.3" }
+    - { id: live, label: "新地址", ip: "127.0.0.1:8095" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8095:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: stale-record-long-ttl
+    desc: "cache.lab 仍指向 127.0.0.3，且 TTL 300 秒，客户端会长时间缓存旧地址。"
+success:
+  probes:
+    - name: dns-points-to-live-ip
+      kind: dns
+      host: cache.lab
+      port: 5356
+      expect_answers: ["127.0.0.1"]
+      expect_ttl_max: 30
+    - name: http-works-on-live-ip
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8095
+      host: cache.lab
+      expect_status: 200
+      expect_body: "LIVE"
+hints:
+  - "dnsquery cache.lab --port 5356 看看返回的 IP 和 TTL；再用 curl --resolve cache.lab:8095:127.0.0.3 http://cache.lab:8095/ 打一次旧地址。"
+  - "TTL 是「这条记录还能被缓存多久」。TTL 300 意味着改完记录，最坏还要 5 分钟才全局生效。"
+  - "答案：把 dns.records.cache.lab 改成 { ips: [127.0.0.1], ttl: 30 }，然后 reload。"
+debrief:
+  concepts:
+    - "DNS 记录改了不等于用户立刻看到：中间还有 TTL 和各级缓存。"
+    - "切换前先降 TTL，等旧 TTL 过期再改记录，才能做到快速回滚。"
+    - "排错时用 dig @权威 直接查，绕过本地缓存。"
+  questions:
+    - "为什么改了 DNS 记录后，有人立刻好了、有人要等很久？"
+    - "如果要做一次零事故的 IP 切换，TTL 应该怎么安排？"
+  incident: "DNS 切换假象：记录已改但 TTL 太长，用户持续访问已下线地址。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5356"
+      records:
+        # 故障：还指向已下线的旧地址，而且 TTL 太长
+        cache.lab: { ips: ["127.0.0.3"], ttl: 300 }
+
+    edge:
+      http:
+        listen: "127.0.0.1:8095"
+        vhosts:
+          app: { server_names: [cache.lab], root: sites/app }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>cache</title></head>
+    <body><h1>LIVE</h1><p>new address</p></body></html>
+# 注：部分内容可能由AI生成

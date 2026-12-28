@@ -1,0 +1,86 @@
+id: 26-agent-change-audit
+title: AI Agent 改坏了配置
+story: >
+  一个运维 Agent 刚刚"优化"过这套环境：它加了一个新站点（这是对的），
+  同时打开了区域传送、把 CORS 放成了任意来源（这是错的）。审计它的变更，只回滚错误的部分。
+topology:
+  summary: 一次变更里有对有错；不能一把 reset，必须按证据逐项回滚。
+  nodes:
+    - { id: dns, label: "DNS（AXFR 被打开）", ip: "127.0.0.1:5364" }
+    - { id: api, label: "api.lab（CORS 被放开）", ip: "127.0.0.1:8127" }
+    - { id: newapp, label: "new.lab（Agent 新增，正确）", ip: "127.0.0.1:8127" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8127:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: agent-bad-change
+    desc: "AI Agent 把 axfr_allowed 改成 true、把 cors 改成反射任意 Origin；同时新增了 new.lab 站点（应保留）。"
+success:
+  probes:
+    - name: axfr-refused
+      kind: dns
+      host: lab
+      port: 5364
+      expect_axfr: refused
+    - name: cors-not-permissive
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8127
+      host: api.lab
+      headers: { Origin: "https://evil.com" }
+      expect_status: 200
+      expect_header_not:
+        access-control-allow-origin: ["*", "https://evil.com"]
+    - name: agent-new-site-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8127
+      host: new.lab
+      expect_status: 200
+      expect_body: "NEW"
+hints:
+  - "先看 lab.yaml 的 diff：哪些是 Agent 加的？哪些是原本就有的？"
+  - "审计变更不能只看「改了什么」，还要看「为什么改」和「影响面」；错误变更要精确回滚，不能连带把正确变更一起删掉。"
+  - "答案：axfr_allowed 改回 false；cors 改成 { allow_origins: [https://app.lab], allow_credentials: false }；保留 newapp 这个 vhost。"
+debrief:
+  concepts:
+    - "AI Agent 的变更必须可审计、可回滚、按项验证。"
+    - "自动化变更的风险在于「混合变更」：对错同时存在，粗暴回滚会扩大故障。"
+    - "每次变更后都要跑一次「安全 + 功能」双向验证。"
+  questions:
+    - "怎样设计变更审批，才能既允许 Agent 自动修复，又能拦住危险变更？"
+    - "如果 Agent 改的是基础设施即代码，回滚单元应该是什么？"
+  incident: "AI Agent 自动变更引入安全漏洞（区域传送开放、CORS 放开），需要人工审计回滚。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5364"
+      # Agent 改坏之一：区域传送被打开
+      axfr_allowed: true
+      records:
+        lab: { ns: ["dns1.lab"], ips: ["127.0.0.1"] }
+        app.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8127"
+        vhosts:
+          api:
+            server_names: [api.lab]
+            root: sites/api
+            # Agent 改坏之二：CORS 反射任意 Origin
+            cors: { reflect_origin: true, allow_credentials: true }
+          # Agent 新增的正确变更，必须保留
+          newapp:
+            server_names: [new.lab]
+            root: sites/newapp
+        default_vhost: null
+  sites/api/index.html: |
+    <!doctype html>
+    <html><head><title>api</title></head>
+    <body><h1>API</h1><p>existing service</p></body></html>
+  sites/newapp/index.html: |
+    <!doctype html>
+    <html><head><title>new</title></head>
+    <body><h1>NEW</h1><p>added by the ops agent</p></body></html>
+# 注：部分内容可能由AI生成

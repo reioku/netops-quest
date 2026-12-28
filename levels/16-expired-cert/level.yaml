@@ -1,0 +1,64 @@
+id: 16-expired-cert
+title: 证书过期了
+story: >
+  用户报"打不开，浏览器说证书无效"。证书昨天到期，负责续期的人休假了。
+  先止血：重签一张有效证书，让服务恢复；再想想怎么让它不再发生。
+topology:
+  summary: expired.lab 的证书已过期，握手时校验失败。
+  nodes:
+    - { id: edge, label: "TLS :8446", ip: "127.0.0.1:8446" }
+    - { id: cert, label: "expired.lab 证书（已过期）", ip: "certs/expired.pem" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8446:443"], config: "nginx/nginx.conf" }
+faults:
+  - id: expired-certificate
+    desc: "expired.lab 的证书 notAfter 已过期，客户端校验必然失败。"
+success:
+  probes:
+    - name: cert-valid-and-serving
+      kind: https
+      host: expired.lab
+      sni: expired.lab
+      port: 8446
+      ca: certs/lab-ca.pem
+      expect_tls_verify: true
+      expect_cert_cn: expired.lab
+      expect_status: 200
+      expect_body: "APP"
+hints:
+  - "tlsprobe expired.lab:8446 --sni expired.lab --ca certs/lab-ca.pem 看校验失败的原因和证书有效期。"
+  - "证书过期是校验三件事里的「没过期」失败，和域名不匹配、链不可信是不同错误。"
+  - "答案：issue-cert --cn expired.lab --san expired.lab --out certs/fresh.pem，再把 sni 映射指到 fresh.pem 并 reload。"
+debrief:
+  concepts:
+    - "证书校验三件事：链可信、未过期、主机名匹配；过期是最常见的人为事故。"
+    - "证书有效期正在缩短，靠人记日子必然出错，需要自动续期与到期告警。"
+    - "止血是重签，根治是自动化轮换 + 监控。"
+  questions:
+    - "浏览器上 ERR_CERT_DATE_INVALID 和 ERR_CERT_COMMON_NAME_INVALID 分别是哪一步失败？"
+    - "如果证书链里缺少中间证书，用户会看到什么错误？"
+  incident: "证书过期导致服务不可用（Spotify、Microsoft Teams 等均有真实事故）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5359"
+      records:
+        expired.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8104"
+        vhosts:
+          app: { server_names: [expired.lab], root: sites/app }
+        default_vhost: null
+      https:
+        listen: "127.0.0.1:8446"
+        # 故障：这张证书已经过期
+        sni:
+          expired.lab: { cert: certs/expired.pem, key: certs/expired-key.pem }
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>certificate renewal demo</p></body></html>
+# 注：部分内容可能由AI生成

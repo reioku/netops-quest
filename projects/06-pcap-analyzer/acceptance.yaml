@@ -1,0 +1,9 @@
+id: P6
+title: 抓包分析器
+probes:
+  - name: extracts-sni-from-sample
+    kind: script
+    run:
+      - ["python", "pcap_analyze.py", "fixtures/sample.pcap"]
+    expect_json: { host: video.cdn.lab, records: 1, bytes: 74 }
+# 注：部分内容可能由AI生成

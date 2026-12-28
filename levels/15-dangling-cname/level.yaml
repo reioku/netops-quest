@@ -1,0 +1,65 @@
+id: 15-dangling-cname
+title: 悬空的 CNAME
+story: >
+  一个子域还留着 CNAME，指向早已下线的外部服务。攻击者注册那个外部域名，
+  就能接管你的子域。清理这条悬空记录。
+topology:
+  summary: sub.lab.local 是一条指向已废弃外部服务的 CNAME，属于子域接管风险。
+  nodes:
+    - { id: dns, label: "实验 DNS", ip: "127.0.0.1:5358" }
+    - { id: dangling, label: "sub.lab.local → deleted-app.example.io", ip: "悬空 CNAME" }
+    - { id: app, label: "app.lab（正常）", ip: "127.0.0.1:8103" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8103:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: dangling-cname-record
+    desc: "sub.lab.local 仍是一条 CNAME，指向已下线的外部服务，可被子域接管。"
+success:
+  probes:
+    - name: dangling-record-replaced-by-a
+      kind: dns
+      host: sub.lab.local
+      port: 5358
+      expect_answers: ["127.0.0.1"]
+      expect_answer_count: 1
+    - name: app-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8103
+      host: app.lab
+      expect_status: 200
+      expect_body: "APP"
+hints:
+  - "dnsquery sub.lab.local --port 5358，看应答是 A 记录还是 CNAME 指向哪里。"
+  - "悬空 DNS 记录（dangling DNS）是子域接管的常见入口：记录还在，目标已经不属于你。"
+  - "答案：把 dns.records.sub.lab.local 改成 [\"127.0.0.1\"]（或直接删掉这条记录），reload。"
+debrief:
+  concepts:
+    - "子域接管：DNS 记录指向已释放的外部资源，攻击者注册该资源即可控制子域。"
+    - "下线服务时必须同时清理 DNS 记录，否则就是长期暴露面。"
+    - "定期审计 CNAME/MX/NS 等指向外部的记录。"
+  questions:
+    - "为什么 CNAME 比普通 A 记录更容易造成接管？"
+    - "如果业务确实要下线，应该按什么顺序清理 DNS 和服务？"
+  incident: "子域接管：悬空 CNAME 指向已废弃的云服务，攻击者注册后接管子域（多家大厂真实案例）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5358"
+      records:
+        # 故障：悬空 CNAME，指向早已下线的外部服务
+        sub.lab.local: { cname: "deleted-app.example.io" }
+        app.lab: ["127.0.0.1"]
+
+    edge:
+      http:
+        listen: "127.0.0.1:8103"
+        vhosts:
+          app: { server_names: [app.lab], root: sites/app }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>healthy site</p></body></html>
+# 注：部分内容可能由AI生成

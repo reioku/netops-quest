@@ -1,0 +1,74 @@
+id: 32-sql-login-bypass
+title: 登录框里的引号（SQL 注入）
+story: >
+  青禾 CRM 的登录接口把用户名和密码直接拼进 SQL 语句。攻击者在账号里
+  输入一个引号和注释符，就能绕过密码校验，直接以管理员身份登录。
+  改成参数化查询，让引号只是引号。
+topology:
+  summary: CRM 登录接口 :8134 使用字符串拼接构造 SQL。
+  nodes:
+    - { id: crm, label: "CRM 登录 :8134", ip: "127.0.0.1:8134" }
+services:
+  - { name: crm, image: "python:3.12-alpine", ports: ["127.0.0.1:8134:8080"] }
+faults:
+  - id: string-concatenated-sql
+    desc: "sql.mode 为 raw，登录 SQL 由字符串拼接而成，输入可改变语句结构。"
+success:
+  probes:
+    - name: injection-login-rejected
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8134
+      host: crm.lab
+      method: POST
+      path: /login
+      headers: { Content-Type: application/json }
+      body: '{"username":"admin'' -- ","password":"wrong-password"}'
+      expect_status: 401
+    - name: correct-login-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8134
+      host: crm.lab
+      method: POST
+      path: /login
+      headers: { Content-Type: application/json }
+      body: '{"username":"admin","password":"admin123"}'
+      expect_status: 200
+      expect_json: { role: admin }
+hints:
+  - "先手工试一次攻击：curl -s -X POST http://127.0.0.1:8134/login -H 'Host: crm.lab' -H 'Content-Type: application/json' -d '{\"username\":\"admin'' -- \",\"password\":\"x\"}'"
+  - "字符串拼接让“数据”变成了“语句”。参数化查询把输入当成纯值，数据库不会把它当 SQL 解析。"
+  - "答案：把 sql.mode 从 raw 改成 parameterized，reload。注入账号会 401，正确账号密码仍然 200。"
+debrief:
+  concepts:
+    - "SQL 注入的根因是代码与数据边界消失：用户输入能改变 SQL 的语法结构。"
+    - "参数化查询/预编译语句是首选修复；输入校验、最小权限账号、关闭详细报错是纵深防御。"
+    - "真实案例：MOVEit Transfer 的 SQL 注入（CVE-2023-34362）被用于大规模数据窃取，影响数千家机构。"
+  questions:
+    - "只过滤引号和空格，为什么仍可能被绕过？"
+    - "如果必须支持“排序字段”这类不能参数化的部分，应该怎么做？"
+  incident: "CRM 登录接口拼接 SQL，攻击者用引号与注释符绕过密码校验（同类：CVE-2023-34362 MOVEit SQL 注入）。"
+workspace:
+  README.md: |
+    # 青禾 CRM · 登录
+
+    `POST /login`，JSON 请求体：`{"username":"...","password":"..."}`。
+
+    当前配置 `sql.mode: raw`：登录 SQL 由字符串拼接构造。
+    请在 `lab.yaml` 中调整，然后执行 `reload` 生效。
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8134"
+        vhosts:
+          crm:
+            server_names: [crm.lab]
+            app: crm_login
+            sql:
+              # 故障：字符串拼接 SQL
+              mode: raw
+        default_vhost: crm
+  flags/flag32.txt: |
+    FLAG-32-sqli-login

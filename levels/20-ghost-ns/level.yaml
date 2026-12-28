@@ -1,0 +1,69 @@
+id: 20-ghost-ns
+title: 幽灵 NS：委派给了不存在的名字
+story: >
+  资产测绘时发现：域的 NS 记录里有一个名字，但这个名字自己没有地址记录。
+  递归解析器偶尔会挑中它，于是出现"随机解析失败"。补上缺失的地址记录。
+topology:
+  summary: lab 的 NS 指向 dns1.lab（有 A 记录）和 dns2.lab（没有 A 记录，幽灵 NS）。
+  nodes:
+    - { id: dns, label: "实验 DNS", ip: "127.0.0.1:5361" }
+    - { id: ns1, label: "dns1.lab", ip: "有 A 记录" }
+    - { id: ns2, label: "dns2.lab", ip: "无 A 记录（故障）" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8122:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: ghost-ns
+    desc: "lab 的 NS 集合包含 dns2.lab，但 dns2.lab 没有任何地址记录。"
+success:
+  probes:
+    - name: ns-set-is-complete
+      kind: dns
+      host: lab
+      port: 5361
+      qtype: 2
+      expect_ns_names: ["dns1.lab", "dns2.lab"]
+    - name: every-ns-resolves
+      kind: dns
+      host: dns2.lab
+      port: 5361
+      expect_answers: ["127.0.0.1"]
+      expect_answer_count: 1
+    - name: first-ns-still-resolves
+      kind: dns
+      host: dns1.lab
+      port: 5361
+      expect_answers: ["127.0.0.1"]
+hints:
+  - "dnsquery lab --port 5361 看 NS 集合；再分别 dnsquery dns1.lab --port 5361 和 dnsquery dns2.lab --port 5361。"
+  - "NS 记录指向的名字本身也要能解析。只有逐个把 NS 名字拿去查 A/AAAA，才能发现幽灵 NS。"
+  - "答案：在 dns.records 里补上 dns2.lab: [\"127.0.0.1\"]，reload。"
+debrief:
+  concepts:
+    - "幽灵 NS：委派记录存在，但被委派的名字没有地址记录，解析会随机失败。"
+    - "资产测绘必须逐条核对 NS 名字本身的可解析性，不能只看 NS 集合。"
+    - "修法：补齐地址记录，或从 NS 集合里移除无效名字。"
+  questions:
+    - "为什么幽灵 NS 造成的故障是「随机」的？"
+    - "除了 NS，还有哪些记录类型可能出现「指向不存在目标」的问题？"
+  incident: "权威 NS 集合里存在无地址记录的名字，导致间歇性解析失败（资产测绘真实发现）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5361"
+      records:
+        lab: { ns: ["dns1.lab", "dns2.lab"] }
+        dns1.lab: ["127.0.0.1"]
+        # 故障：dns2.lab 被委派，但自己没有地址记录（幽灵 NS）
+
+    edge:
+      http:
+        listen: "127.0.0.1:8122"
+        vhosts:
+          app: { server_names: [app.lab], root: sites/app }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>dns delegation demo</p></body></html>
+# 注：部分内容可能由AI生成

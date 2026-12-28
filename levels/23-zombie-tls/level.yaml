@@ -1,0 +1,62 @@
+id: 23-zombie-tls
+title: 握手成功，但一个字节都不回
+story: >
+  监控说"443 是通的"，用户说"打不开"。你亲手试了一次：TLS 握手确实成功，
+  但发完 HTTP 请求后服务端一个字节都不回，连接最后被关闭。这是僵尸端点。
+topology:
+  summary: TLS 层正常（证书、握手都对），应用层不响应——握手成功 ≠ 服务可用。
+  nodes:
+    - { id: edge, label: "TLS :8447", ip: "127.0.0.1:8447" }
+    - { id: app, label: "应用层", ip: "零响应（故障）" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8447:443"], config: "nginx/nginx.conf" }
+faults:
+  - id: zombie-endpoint
+    desc: "该 vhost 只完成 TLS 握手，应用层不返回任何数据（配置了 zombie 模式）。"
+success:
+  probes:
+    - name: app-responds-over-tls
+      kind: https
+      host: app.lab
+      sni: app.lab
+      port: 8447
+      ca: certs/lab-ca.pem
+      expect_tls_verify: true
+      expect_status: 200
+      expect_body: "APP"
+hints:
+  - "curl -v --resolve app.lab:8447:127.0.0.1 https://app.lab:8447/ --cacert certs/lab-ca.pem 看握手和响应分别停在哪。"
+  - "握手成功只证明证书和加密协商没问题；应用层零响应说明后面没有真正的服务。"
+  - "答案：把 vhost 的 zombie 去掉（或改成 root: sites/app），reload。"
+debrief:
+  concepts:
+    - "TLS 握手成功与应用可用是两件事，必须分别验证。"
+    - "僵尸端点会骗过只测 TCP/TLS 的监控，必须补一次真实 HTTP 请求。"
+    - "排错时要记录「停在哪一步」：解析、握手、传输。"
+  questions:
+    - "只测 443 端口开放，会漏掉哪类故障？"
+    - "怎样用一条 curl 同时看出握手与响应两个阶段的结果？"
+  incident: "TLS 握手成功但应用零响应的僵尸端点，被误判为「服务正常」（资产测绘真实发现）。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    dns:
+      listen: "127.0.0.1:5363"
+      records:
+        app.lab: ["127.0.0.1"]
+
+    edge:
+      https:
+        listen: "127.0.0.1:8447"
+        vhosts:
+          app:
+            server_names: [app.lab]
+            # 故障：只握手，不回应用层数据
+            zombie: true
+        sni:
+          app.lab: { cert: certs/app.pem, key: certs/app-key.pem }
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>zombie endpoint demo</p></body></html>
+# 注：部分内容可能由AI生成

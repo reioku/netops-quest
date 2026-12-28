@@ -1,0 +1,66 @@
+id: 07-port-conflict
+title: 端口被谁占了
+story: >
+  edge 服务起不来，日志只说"地址已被占用"。机器上还有个没人敢动的遗留服务。
+  你不能杀它，只能让 edge 换个端口继续提供服务。
+topology:
+  summary: legacy 占着 8088，edge 必须改到 8089 才能启动。
+  nodes:
+    - { id: legacy, label: "遗留服务 :8088", ip: "127.0.0.1:8088" }
+    - { id: edge, label: "edge（起不来）", ip: "127.0.0.1:8088 → ?" }
+services:
+  - { name: edge, image: "nginx:1.27-alpine", ports: ["127.0.0.1:8089:80"], config: "nginx/nginx.conf" }
+faults:
+  - id: edge-port-taken
+    desc: "edge 配置监听 8088，但 legacy 服务已经占着这个端口，edge 绑定失败。"
+success:
+  probes:
+    - name: edge-serving-on-8089
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8089
+      host: app.lab
+      expect_status: 200
+      expect_body: "APP"
+    - name: legacy-still-on-8088
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8088
+      host: app.lab
+      expect_status: 200
+      expect_body: "LEGACY"
+hints:
+  - "先 reload 一次，看实验服务返回的启动信息：哪个端口绑定失败了？"
+  - "同一个端口同一时间只能被一个进程 bind（SO_REUSEADDR 也救不了监听冲突）。要么停掉占用者，要么换端口。"
+  - "答案：把 lab.yaml 里 edge.http.listen 从 127.0.0.1:8088 改成 127.0.0.1:8089，然后 reload。"
+debrief:
+  concepts:
+    - "bind 冲突是启动期错误：服务根本没起来，而不是起来后报 5xx。"
+    - "排错顺序：先看监听地址和端口，再看配置，最后才怀疑代码。"
+    - "换端口是止血；长期要么下线遗留服务，要么把端口分配写进配置管理。"
+  questions:
+    - "为什么 curl 连 8089 会得到 connection refused，而不是超时？"
+    - "如果占用端口的进程不能动，你有哪些办法让服务可用？"
+  incident: "端口冲突：新服务上线起不来，日志只有 address already in use。"
+workspace:
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    extra_services:
+      - { name: legacy, listen: "127.0.0.1:8088", root: sites/legacy }
+
+    edge:
+      http:
+        # 故障：8088 已被 legacy 占用，edge 绑定失败
+        listen: "127.0.0.1:8088"
+        vhosts:
+          app: { server_names: [app.lab], root: sites/app }
+        default_vhost: null
+  sites/app/index.html: |
+    <!doctype html>
+    <html><head><title>app</title></head>
+    <body><h1>APP</h1><p>edge is alive</p></body></html>
+  sites/legacy/index.html: |
+    <!doctype html>
+    <html><head><title>legacy</title></head>
+    <body><h1>LEGACY</h1><p>nobody dares to stop me</p></body></html>
+# 注：部分内容可能由AI生成

@@ -1,0 +1,64 @@
+id: 04-cert-mismatch
+title: 证书少写了一个 SAN
+story: '你给 *.lab.local 签了张通配证书，上到 api.sub.lab.local 却报 ERR_CERT_COMMON_NAME_INVALID。通配符不是万能的——找出原因并重签一张能过的证书。
+
+  '
+topology:
+  summary: 通配证书 *.lab.local 不匹配 api.sub.lab.local（三级域名），需要重签带正确 SAN 的证书。
+  nodes:
+  - id: edge
+    label: TLS :8444
+    ip: 127.0.0.1:8444
+  - id: wildcard
+    label: '*.lab.local（缺 api.sub）'
+    ip: certs/wildcard.pem
+services:
+- name: edge
+  image: nginx:1.27-alpine
+  ports:
+  - 127.0.0.1:8444:443
+  config: nginx/nginx.conf
+faults:
+- id: missing-san
+  desc: 通配证书只覆盖 *.lab.local，不覆盖 api.sub.lab.local，SAN 里也没有这个名字。
+success:
+  probes:
+  - name: api-verify-ok
+    kind: https
+    host: api.sub.lab.local
+    sni: api.sub.lab.local
+    port: 8444
+    ca: certs/lab-ca.pem
+    expect_tls_verify: true
+    expect_cert_san: api.sub.lab.local
+    expect_status: 200
+    expect_body: API
+hints:
+- openssl s_client -connect 127.0.0.1:8444 -servername api.sub.lab.local -CAfile certs/lab-ca.pem，看 Verify
+  return code 和证书 SAN。
+- 通配符 *.lab.local 只匹配一级子域，api.sub.lab.local 是两级。要么重签，要么换域名结构。
+- 答案：执行 issue-cert --cn api.sub.lab.local --san api.sub.lab.local --out certs/api-sub.pem，再把 sni 映射指过去并
+  reload。
+debrief:
+  concepts:
+  - 证书校验三件事：链可信、未过期、主机名匹配 SAN。
+  - 通配符只匹配一层标签，*.lab.local ≠ api.sub.lab.local。
+  - 自签证书浏览器一定报错，游戏里用私有 CA 校验来区分'链不可信'和'名字不匹配'。
+  questions:
+  - 为什么 CN 已不再是浏览器校验域名的主要依据？
+  - ERR_CERT_COMMON_NAME_INVALID 和 ERR_CERT_AUTHORITY_INVALID 分别对应哪一步失败？
+  incident: 通配证书覆盖不足：新上线多级子域，证书 SAN 没加，全站红锁。
+workspace:
+  lab.yaml: "# 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。\ndns:\n  listen: \"127.0.0.1:5355\"\n  records:\n    api.sub.lab.local:\
+    \ [\"127.0.0.1\"]\n\nedge:\n  http:\n    listen: \"127.0.0.1:8084\"\n    vhosts:\n      api: { server_names:\
+    \ [api.sub.lab.local], root: sites/api }\n    default_vhost: null\n  https:\n    listen: \"127.0.0.1:8444\"\
+    \n    # 故障：用的是通配证书，SAN 里没有 api.sub.lab.local\n    sni:\n      api.sub.lab.local: { cert: certs/wildcard.pem,\
+    \ key: certs/wildcard-key.pem }\n"
+  sites/api/index.html: '<!doctype html>
+
+    <html><head><title>api</title></head>
+
+    <body><h1>API</h1><p>api.sub.lab.local</p></body></html>
+
+    '
+# 注：部分内容可能由AI生成

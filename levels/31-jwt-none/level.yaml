@@ -1,0 +1,74 @@
+id: 31-jwt-none
+title: 不需要签名也能当管理员（JWT alg=none）
+story: >
+  青禾云盘的 API 用 JWT 做登录态。为了兼容某个老网关，服务端接受
+  alg=none 的“无签名”令牌：令牌头说自己没签名，服务端就信了。
+  攻击者随便造一个 {"sub":"admin"} 就能冒充管理员。把这条兼容路径关掉。
+topology:
+  summary: 云盘 API :8133 的 GET /api/me 接受无签名 JWT。
+  nodes:
+    - { id: drive, label: "云盘 API :8133", ip: "127.0.0.1:8133" }
+services:
+  - { name: drive, image: "python:3.12-alpine", ports: ["127.0.0.1:8133:8080"] }
+faults:
+  - id: allow-none-alg
+    desc: "jwt.allow_none 为 true，服务端接受 alg=none 且没有签名的令牌。"
+success:
+  probes:
+    - name: forged-none-token-rejected
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8133
+      host: drive.lab
+      path: /api/me
+      headers:
+        Authorization: "Bearer eyJhbGciOiAibm9uZSIsICJ0eXAiOiAiSldUIn0.eyJzdWIiOiAiYWRtaW4iLCAicm9sZSI6ICJhZG1pbiJ9"
+      expect_status: 401
+    - name: signed-token-still-works
+      kind: http
+      connect_ip: 127.0.0.1
+      port: 8133
+      host: drive.lab
+      path: /api/me
+      headers:
+        Authorization: "Bearer eyJhbGciOiAiSFMyNTYiLCAidHlwIjogIkpXVCJ9.eyJzdWIiOiAiYWRtaW4iLCAicm9sZSI6ICJhZG1pbiIsICJpYXQiOiAwfQ.6b9xkPDPtyL_woYIsMYpr6_fiuobfXFZqp3IpNoRr5s"
+      expect_status: 200
+      expect_json: { user: admin }
+hints:
+  - "先自己登录拿一个合法 token：curl -s -X POST http://127.0.0.1:8133/login -H 'Host: drive.lab' -H 'Content-Type: application/json' -d '{\"username\":\"admin\",\"password\":\"admin123\"}'"
+  - "JWT 的签名算法由令牌头自己声明，服务端必须白名单校验。alg=none 是历史遗留的“兼容”设计，等于把鉴权交给客户端。"
+  - "答案：把 jwt.allow_none 改成 false，reload。伪造的无签名 token 会 401，合法 HS256 token 仍然 200。"
+debrief:
+  concepts:
+    - "JWT 的 header 声明 alg，服务端若不固定算法白名单，就会被 alg=none、算法混淆（RS256→HS256）等手法绕过。"
+    - "正确做法：固定允许的算法、强制验签、校验 exp/aud/iss，密钥放服务端环境变量而非代码库。"
+    - "真实案例：Citrix Bleed（CVE-2023-4966）让攻击者窃取会话令牌；Confluence（CVE-2023-22515）则是权限绕过——共同点都是“服务端没有真正验证身份”。"
+  questions:
+    - "如果服务端用 RS256 公钥验签，攻击者把 alg 改成 HS256 并用公钥当密钥签名，会发生什么？"
+    - "除了 alg，JWT 里还有哪些字段必须校验？"
+  incident: "API 为兼容老网关接受 alg=none 的无签名 JWT，攻击者伪造管理员身份（同类：CVE-2023-4966 会话令牌窃取）。"
+workspace:
+  README.md: |
+    # 青禾云盘 · API
+
+    - `POST /login`：`{"username":"admin","password":"admin123"}`，返回 HS256 JWT。
+    - `GET /api/me`：携带 `Authorization: Bearer <token>`。
+    - 服务端密钥：`lab-secret-2026`（实验用）。
+
+    当前配置 `jwt.allow_none: true`。请在 `lab.yaml` 中调整，然后执行 `reload` 生效。
+  lab.yaml: |
+    # 实验环境配置（玩家可编辑）。改完执行 `reload` 生效。
+    edge:
+      http:
+        listen: "127.0.0.1:8133"
+        vhosts:
+          drive:
+            server_names: [drive.lab]
+            app: cloud_drive
+            jwt:
+              secret: lab-secret-2026
+              # 故障：接受 alg=none 的无签名令牌
+              allow_none: true
+        default_vhost: drive
+  flags/flag31.txt: |
+    FLAG-31-jwt-none

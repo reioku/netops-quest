@@ -6,7 +6,7 @@
 
 ## 快速开始
 
-**Windows 一键启动**：双击仓库根目录的 `start.bat`（或桌面的 `NetOpsQuest-Start.bat`）。
+**Windows 一键启动**：双击仓库根目录的 `start.bat`。
 脚本会自动检查 64 位 Python 3.12、本地 `.venv` 与依赖，然后启动服务并打开浏览器；
 玩游戏时保持窗口开着，按 `Ctrl+C` 停止。
 

@@ -43,12 +43,20 @@ if not "%RC%"=="0" (
 endlocal & exit /b %RC%
 
 :findpy
-for %%V in (3.13 3.12 3) do (
-    py -%%V -c "import sys; assert sys.version_info >= (3, 12) and sys.maxsize > 2**32" >nul 2>nul
-    if not errorlevel 1 (
-        set "SYS_PY=py -%%V"
-        exit /b 0
+where py >nul 2>nul
+if not errorlevel 1 (
+    for %%V in (3.13 3.12 3) do (
+        py -%%V -c "import sys; assert sys.version_info >= (3, 12) and sys.maxsize > 2**32" >nul 2>nul
+        if not errorlevel 1 (
+            set "SYS_PY=py -%%V"
+            exit /b 0
+        )
     )
+)
+python -c "import sys; assert sys.version_info >= (3, 12) and sys.maxsize > 2**32" >nul 2>nul
+if not errorlevel 1 (
+    set "SYS_PY=python"
+    exit /b 0
 )
 exit /b 1
 

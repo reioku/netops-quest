@@ -1,22 +1,17 @@
-# 组装说明
+# 仓库说明
 
-三个包按相对路径合并到同一个目录即可得到完整仓库：
+本仓库已经是完整单仓库，无需再组装：
 
 ```
-netops-quest-core/    引擎、界面、测试、脚本
-netops-quest-levels/  33 个关卡、Docker 镜像定义、实验证书
-netops-quest-docs/    文档与演示截图
+game/      控制面与引擎
+levels/    33 个关卡
+labs/      Docker 镜像定义（模板由代码按需生成）
+web/       浏览器界面
+docs/      文档
+scripts/   证书生成、冒烟、演示与知识导出脚本
 ```
 
-组装后：
-
-```bash
-python -m pip install -r requirements.txt
-python scripts/verify_all.py     # 一键自检
-python -m game
-```
-
-注意：`levels/`、`labs/`、`certs/` 必须和 `game/`、`web/` 在同一层。
-证书由 `python scripts/ensure_certs.py` 在本地生成，私钥不随发布包分发。
+Windows 直接双击 `start.bat` 启动；命令行执行 `python -m pip install -r requirements.txt` 后 `python -m game`。
+私有 CA 与实验证书由 `python scripts/ensure_certs.py` 在本地生成，私钥不随仓库分发。
 
 > 注：部分内容可能由AI生成

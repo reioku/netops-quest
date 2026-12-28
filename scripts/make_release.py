@@ -2,6 +2,7 @@
 
 用法：python scripts/make_release.py
 产物：<仓库上级目录>/netops-quest-core/、netops-quest-levels/、netops-quest-docs/
+（历史分卷脚本；当前仓库为单仓库，正常发布直接下载整个仓库即可）
 
 组装方式：把三个目录里的内容按原相对路径合并到同一个文件夹即可。
 """

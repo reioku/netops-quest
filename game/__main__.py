@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import ipaddress
+import os
 import struct
 import sys
 import threading
@@ -40,6 +41,7 @@ def main() -> None:
         print("仅在可信网络中部署时，才显式追加 --allow-remote（风险自负）。")
         raise SystemExit(2)
     if not loopback:
+        os.environ["NETOPS_ALLOW_REMOTE_HOST"] = "1"
         print("警告：服务已绑定非本机地址，且无认证/授权/会话隔离，请勿暴露给不可信用户。")
 
     ensure_certs()

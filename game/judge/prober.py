@@ -138,47 +138,62 @@ def _dns_query(server: str, port: int, name: str, timeout: float,
 
     def skip_name(buf: bytes, off: int) -> int:
         while True:
+            if off >= len(buf):
+                raise ValueError("DNS 报文截断")
             length = buf[off]
             if length == 0:
                 return off + 1
             if length & 0xC0:
+                if off + 2 > len(buf):
+                    raise ValueError("DNS 报文截断")
                 return off + 2
             off += 1 + length
+            if off > len(buf):
+                raise ValueError("DNS 报文截断")
 
-    _qid, _flags, _qd, ancount, _ns, _ar = struct.unpack("!HHHHHH", data[:12])
-    off = skip_name(data, 12) + 4
     def read_name(buf: bytes, pos: int) -> tuple[str, int]:
         labels: list[str] = []
         jumps = 0
         while True:
+            if pos >= len(buf):
+                raise ValueError("DNS 报文截断")
             length = buf[pos]
             if length == 0:
                 pos += 1
                 break
             if length & 0xC0:
-                if jumps:
+                if jumps or pos + 2 > len(buf):
                     break
                 pointer = struct.unpack("!H", buf[pos : pos + 2])[0] & 0x3FFF
                 labels.append(read_name(buf, pointer)[0])
                 pos += 2
                 jumps += 1
                 break
+            if pos + 1 + length > len(buf):
+                raise ValueError("DNS 报文截断")
             labels.append(buf[pos + 1 : pos + 1 + length].decode(errors="replace"))
             pos += 1 + length
         return ".".join(labels), pos
 
     result: dict[str, list] = {"a": [], "cname": [], "ns": []}
-    for _ in range(ancount):
-        off = skip_name(data, off)
-        rtype, _rclass, ttl, rdlen = struct.unpack("!HHIH", data[off : off + 10])
-        off += 10
-        if rtype == 1 and rdlen == 4:
-            result["a"].append((socket.inet_ntoa(data[off : off + 4]), ttl))
-        elif rtype == 5:
-            result["cname"].append(read_name(data, off)[0])
-        elif rtype == 2:
-            result["ns"].append(read_name(data, off)[0])
-        off += rdlen
+    try:
+        _qid, _flags, _qd, ancount, _ns, _ar = struct.unpack("!HHHHHH", data[:12])
+        off = skip_name(data, 12) + 4
+        for _ in range(ancount):
+            off = skip_name(data, off)
+            rtype, _rclass, ttl, rdlen = struct.unpack("!HHIH", data[off : off + 10])
+            off += 10
+            if off + rdlen > len(data):
+                raise ValueError("DNS 报文截断")
+            if rtype == 1 and rdlen == 4:
+                result["a"].append((socket.inet_ntoa(data[off : off + 4]), ttl))
+            elif rtype == 5:
+                result["cname"].append(read_name(data, off)[0])
+            elif rtype == 2:
+                result["ns"].append(read_name(data, off)[0])
+            off += rdlen
+    except (IndexError, struct.error, ValueError, OSError):
+        return {"a": [], "cname": [], "ns": []}
     return result
 
 
@@ -407,7 +422,7 @@ def run_probe(spec: dict, workspace: Path) -> dict:
                 cmd = [sys.executable, *cmd[1:]]
             try:
                 proc = subprocess.run(cmd, cwd=str(workspace), capture_output=True,
-                                      text=True, timeout=30)
+                                      text=True, encoding="utf-8", errors="replace", timeout=30)
                 stdout = (proc.stdout or "") + (proc.stderr or "")
                 if proc.returncode != 0:
                     evidence["script_error"] = stdout[-300:]

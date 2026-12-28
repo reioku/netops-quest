@@ -73,7 +73,7 @@ class PythonBackend:
     def exec(self, cmd: list[str], workspace: Path, timeout: float = 15.0) -> tuple[int, str]:
         try:
             proc = subprocess.run(cmd, cwd=str(workspace), capture_output=True,
-                                  text=True, timeout=timeout)
+                                  text=True, encoding="utf-8", errors="replace", timeout=timeout)
             return proc.returncode, (proc.stdout or "") + (proc.stderr or "")
         except FileNotFoundError:
             return 127, f"命令不存在: {cmd[0]}（Windows 可用 curl，dig/openssl 请用游戏内工具 dnsquery/tlsprobe）"
@@ -99,7 +99,7 @@ class DockerBackend:
         cmd = ["docker", "compose", "-p", self.project,
                "-f", str(self.workspace / "docker-compose.yml"), *args]
         env = {**__import__("os").environ, "GAME_ROOT": str(ROOT)}
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, env=env)
+        return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout, env=env)
 
     def _build_images(self) -> None:
         """首次启动构建工具/判定镜像，之后复用。"""
@@ -136,15 +136,22 @@ class DockerBackend:
 
     def reload(self, workspace: Path) -> str:
         services = self._services()
-        for svc in services:
-            self._compose("exec", "-T", svc, "nginx", "-s", "reload", timeout=30)
-        return f"已向 {', '.join(services)} 发送 reload"
+        actions = []
+        for svc in ("edge", "backup"):
+            if svc in services:
+                self._compose("exec", "-T", svc, "nginx", "-s", "reload", timeout=30)
+                actions.append(f"{svc} reload")
+        # Corefile 是只读挂载，CoreDNS 不会自动重载，需重启容器才能读取玩家改动
+        if "dns" in services:
+            self._compose("restart", "dns", timeout=60)
+            actions.append("dns restart")
+        return "已执行 " + ", ".join(actions) if actions else "无需重载的服务"
 
     def _services(self) -> list[str]:
         proc = self._compose("config", "--services", timeout=30)
         if proc.returncode != 0:
             return []
-        return [s for s in proc.stdout.split() if s in ("edge", "backup")]
+        return [s for s in proc.stdout.split() if s in ("edge", "backup", "dns")]
 
     def exec(self, cmd: list[str], workspace: Path, timeout: float = 20.0) -> tuple[int, str]:
         proc = self._compose("exec", "-T", "tools", *cmd, timeout=timeout)
@@ -155,7 +162,7 @@ def docker_available() -> bool:
     if shutil.which("docker") is None:
         return False
     try:
-        proc = subprocess.run(["docker", "info"], capture_output=True, text=True, timeout=15)
+        proc = subprocess.run(["docker", "info"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
         return proc.returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
@@ -179,7 +186,7 @@ def run_probe_in_lab(level_id: str, spec: dict, workspace: Path | None = None) -
     cmd = ["docker", "compose", "-p", project, "-f", str(workspace / "docker-compose.yml"),
            "exec", "-T", "judge", "python", "/app/game/judge/runner.py",
            json.dumps(spec, ensure_ascii=False)]
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=60)
+    proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
     if proc.returncode != 0:
         return {"name": spec["name"], "ok": False, "checks": [],
                 "evidence": {"error": proc.stderr or proc.stdout},

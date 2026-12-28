@@ -414,4 +414,76 @@ def test_level28_ssrf_guard(backend):
         assert judge_level(level, ws, "python")["passed"] is True
     finally:
         backend.stop()
+
+
+def test_level29_pickle_deserialization(backend):
+    level, ws = _ws("29-order-import-rce", "t29")
+    backend.start(level, ws)
+    try:
+        assert judge_level(level, ws, "python")["passed"] is False
+        _edit(ws, lambda c: c["edge"]["http"]["vhosts"]["shop"]["import"].__setitem__(
+            "allow_pickle", False))
+        backend.reload(ws)
+        assert judge_level(level, ws, "python")["passed"] is True
+        # 故意改回危险开关必须失败
+        _edit(ws, lambda c: c["edge"]["http"]["vhosts"]["shop"]["import"].__setitem__(
+            "allow_pickle", True))
+        backend.reload(ws)
+        assert judge_level(level, ws, "python")["passed"] is False
+    finally:
+        backend.stop()
+
+
+def test_level30_csrf_transfer(backend):
+    level, ws = _ws("30-csrf-transfer", "t30")
+    backend.start(level, ws)
+    try:
+        assert judge_level(level, ws, "python")["passed"] is False
+        def fix(c):
+            c["edge"]["http"]["vhosts"]["bank"]["csrf"]["check_origin"] = True
+            c["edge"]["http"]["vhosts"]["bank"]["cookie"]["same_site"] = "Lax"
+        _edit(ws, fix)
+        backend.reload(ws)
+        assert judge_level(level, ws, "python")["passed"] is True
+    finally:
+        backend.stop()
+
+
+def test_level31_jwt_alg_none(backend):
+    level, ws = _ws("31-jwt-none", "t31")
+    backend.start(level, ws)
+    try:
+        assert judge_level(level, ws, "python")["passed"] is False
+        _edit(ws, lambda c: c["edge"]["http"]["vhosts"]["drive"]["jwt"].__setitem__(
+            "allow_none", False))
+        backend.reload(ws)
+        assert judge_level(level, ws, "python")["passed"] is True
+    finally:
+        backend.stop()
+
+
+def test_level32_sql_login_bypass(backend):
+    level, ws = _ws("32-sql-login-bypass", "t32")
+    backend.start(level, ws)
+    try:
+        assert judge_level(level, ws, "python")["passed"] is False
+        _edit(ws, lambda c: c["edge"]["http"]["vhosts"]["crm"]["sql"].__setitem__(
+            "mode", "parameterized"))
+        backend.reload(ws)
+        assert judge_level(level, ws, "python")["passed"] is True
+    finally:
+        backend.stop()
+
+
+def test_level33_command_injection(backend):
+    level, ws = _ws("33-command-injection", "t33")
+    backend.start(level, ws)
+    try:
+        assert judge_level(level, ws, "python")["passed"] is False
+        _edit(ws, lambda c: c["edge"]["http"]["vhosts"]["gw"]["diag"].__setitem__(
+            "mode", "safe"))
+        backend.reload(ws)
+        assert judge_level(level, ws, "python")["passed"] is True
+    finally:
+        backend.stop()
 # 注：部分内容可能由AI生成

@@ -28,7 +28,7 @@ def run_setup(spec: dict, workspace: Path) -> list[str]:
         if cmd and cmd[0] == "python":
             cmd = [sys.executable, *cmd[1:]]
         proc = subprocess.run(cmd, cwd=str(workspace), capture_output=True,
-                              text=True, timeout=60)
+                              text=True, encoding="utf-8", errors="replace", timeout=60)
         logs.append((proc.stdout or "") + (proc.stderr or ""))
         if proc.returncode != 0:
             break

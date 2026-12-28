@@ -9,8 +9,10 @@
 | 默认仅监听本机 | `game/__main__.py` (`--host 127.0.0.1`) | 局域网主机默认无法访问 |
 | 非本机绑定需显式放行 | `game/__main__.py` (`--allow-remote`) | `--host 0.0.0.0` 会直接退出并提示风险；加 `--allow-remote` 才启动并打印警告 |
 | WebSocket Origin 校验 | `game/api.py` (`/ws/terminal`) | 非本机页面的跨站 WebSocket 升级在握手前以 `1008` 拒绝；无 Origin 的本地脚本客户端不受影响 |
+| HTTP Host 白名单 | `game/api.py` (`_local_host_guard`) | 拒绝 DNS rebinding 等伪造 Host 头的请求（只允许 `127.0.0.1`/`localhost`/`::1`）；显式 `--allow-remote` 时放行 |
+| 前端统一 HTML 转义 | `web/app.js` (`escapeHtml`) | 简报、拓扑、提示、探针名称与失败原因全部转义，避免响应体片段触发同源 XSS |
 | 工作区路径防护 | `game/state.py` (`_safe_target`) | 拒绝绝对路径、`..` 穿越和指向工作区外的符号链接；用于关卡初始文件写入、文件读写接口 |
-| 终端白名单与脚本路径校验 | `game/shell.py` | `python` 只运行 workspace 内 `.py`，禁止 `-c`/`-m`；`issue-cert --out` 与文件接口共用 `_safe_target` 防越界 |
+| 终端白名单与脚本路径校验 | `game/shell.py` | `python` 只运行 workspace 内 `.py`，禁止 `-c`/`-m`；`issue-cert --out` 与文件接口共用 `_safe_target` 防越界；`curl` 拦截 `-o<path>`/`--output=<path>` 等合并写法及 `file://` 读取并做 workspace 包含校验 |
 | 外部端口冲突预检 | `game/lab/backend.py` | 若「期望不可达」的探测目标已被宿主程序监听，直接报明确端口冲突，避免关卡无解 |
 | 持续集成 | `.github/workflows/ci.yml` | Ubuntu + Windows 矩阵：关卡校验、pytest 与 33 关双向冒烟 |
 
@@ -23,7 +25,7 @@
 5. **镜像与依赖可重复性**。本地镜像标签为 `netops-quest-{tools,judge}:latest`；基础镜像部分固定版本（如 `nginx:1.27-alpine`、`coredns/coredns:1.11.3`），依赖使用范围约束而非锁文件。
 6. **模拟与真实行为的区别**。29–33 关的反序列化与命令执行为确定性模拟，不会真的执行玩家提交的 payload；纯 Python 回退模式没有独立容器网络，DNS/TLS 行为与 Docker 模式不同。
 7. **关卡答案在前端可见**。`GET /api/levels` 与 `/api/session/status` 会返回完整关卡对象（含第 3 条「答案：」提示与初始文件）。这是单人学习游戏的防作弊取舍：若隐藏需同时调整 `web/app.js` 的提示展示逻辑，本次未改前端。
-8. **前端 HTML 拼接未统一转义**。`web/app.js` 中少量 `innerHTML` 直接拼入关卡文本与探针 `reason`（可能含响应体片段）；内容来自本地仓库与本地实验服务，风险以自 XSS 为主，公开部署前应补 `escapeHtml`。
+8. **服务端无一次性会话 token**。虽然已校验 Origin 与 Host，但 HTTP API 仍无 CSRF token；如要面向不可信网络部署，需补齐认证与 token。
 
 ## 部署建议
 

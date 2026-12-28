@@ -24,7 +24,8 @@ def main() -> int:
     results = []
     for name, cmd in STEPS:
         started = time.time()
-        proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True)
+        proc = subprocess.run(cmd, cwd=str(ROOT), capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
         elapsed = time.time() - started
         ok = proc.returncode == 0
         results.append((name, ok, elapsed))

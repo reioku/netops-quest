@@ -200,7 +200,7 @@ class Shell:
             return {"cmd": line, "rc": 1, "output": "只能运行 workspace 里的 .py 脚本"}
         if not script.is_file():
             return {"cmd": line, "rc": 1, "output": f"脚本不存在: {args[0]}"}
-        interpreter = "python" if getattr(self.backend, "name", "") == "docker" else sys.executable
+        interpreter = "python3" if getattr(self.backend, "name", "") == "docker" else sys.executable
         rc, output = self.backend.exec([interpreter, *args], self.workspace)
         return {"cmd": line, "rc": rc, "output": output or "(无输出)"}
 
@@ -212,12 +212,32 @@ class Shell:
         rc, output = self.backend.exec([name, *args], self.workspace)
         return {"cmd": line, "rc": rc, "output": output or "(无输出)"}
 
+    def _write_target_outside(self, target: str) -> bool:
+        """判断写文件目标是否越出 workspace（含绝对路径、盘符、UNC、.. 穿越、符号链接）。"""
+        if not target or target.startswith(("/", "\\")) or ":" in target[:3]:
+            return True
+        try:
+            resolved = (self.workspace / target).resolve()
+            return self.workspace.resolve() not in resolved.parents
+        except OSError:
+            return True
+
     def _suspicious_args(self, args: list[str]) -> str | None:
         for i, a in enumerate(args):
-            if a in WRITE_FLAGS and i + 1 < len(args):
+            if "file://" in a.lower():
+                return f"{a}（不允许读取本地 file:// 地址）"
+            if a.startswith("--") and "=" in a:
+                flag, target = a.split("=", 1)
+                if flag in WRITE_FLAGS and self._write_target_outside(target):
+                    return f"{flag}={target}（只允许写入 workspace 相对路径）"
+            elif a in WRITE_FLAGS and i + 1 < len(args):
                 target = args[i + 1]
-                if target.startswith(("/", "\\")) or ":" in target[:3] or ".." in target:
+                if self._write_target_outside(target):
                     return f"{a} {target}（只允许写入 workspace 相对路径）"
+            elif len(a) > 2 and a.startswith("-") and not a.startswith("--") and a[1] in "oDTF":
+                # curl 合并短参数形态，例如 -o C:/x.txt 的 -oC:/x.txt
+                if self._write_target_outside(a[2:]):
+                    return f"{a[:2]} {a[2:]}（只允许写入 workspace 相对路径）"
             if a.startswith("@") and ".." in a:
                 return a
         return None

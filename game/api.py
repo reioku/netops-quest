@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -25,6 +26,20 @@ ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = ROOT / "web"
 
 app = FastAPI(title="NetOps Quest", version="0.1.0")
+
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "::1", "testserver"}
+
+
+@app.middleware("http")
+async def _local_host_guard(request, call_next):
+    """拒绝 DNS rebinding 等伪造 Host 头的跨站访问（仅本机域名允许）。"""
+    if os.environ.get("NETOPS_ALLOW_REMOTE_HOST") == "1":
+        return await call_next(request)
+    raw = (request.headers.get("host") or "").lower().strip()
+    host = raw[1:].split("]", 1)[0] if raw.startswith("[") else raw.split(":", 1)[0]
+    if host not in LOCAL_HOSTS:
+        return PlainTextResponse("仅允许本机访问（Host 校验失败）", status_code=403)
+    return await call_next(request)
 
 
 class Session:

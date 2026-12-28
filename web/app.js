@@ -41,15 +41,15 @@ function renderBrief(level) {
   if (!level) return;
   $("brief").innerHTML = `
     <h2>简报</h2>
-    <h1>${level.id} · ${level.title}</h1>
-    <p class="story">${level.story}</p>
+    <h1>${escapeHtml(level.id)} · ${escapeHtml(level.title)}</h1>
+    <p class="story">${escapeHtml(level.story)}</p>
     <div class="faults"><b>已注入的故障：</b>
-      <ul>${level.faults.map((f) => `<li>${f.desc}</li>`).join("")}</ul></div>`;
+      <ul>${level.faults.map((f) => `<li>${escapeHtml(f.desc)}</li>`).join("")}</ul></div>`;
   $("topology").innerHTML = `
     <h2>拓扑</h2>
-    <p class="muted">${level.topology.summary}</p>
+    <p class="muted">${escapeHtml(level.topology.summary)}</p>
     ${level.topology.nodes.map((n) =>
-      `<div class="node"><span>${n.label}</span><code>${n.ip || ""}</code></div>`).join("")}`;
+      `<div class="node"><span>${escapeHtml(n.label)}</span><code>${escapeHtml(n.ip || "")}</code></div>`).join("")}`;
 }
 
 function initTerminal() {
@@ -138,7 +138,7 @@ function renderHints(status) {
   $("hint-count").textContent = `${status.hints_used || 0}/3`;
   const lv = levels.find((l) => l.id === $("level-select").value);
   $("hints").innerHTML = (lv ? lv.hints.slice(0, status.hints_used || 0) : [])
-    .map((h) => `<li>${h}</li>`).join("");
+    .map((h) => `<li>${escapeHtml(h)}</li>`).join("");
 }
 
 function renderFiles(files) {
@@ -175,8 +175,8 @@ function renderResult(result) {
     <p class="muted">提示 ${result.hints_used} 次 · 尝试 ${result.attempts} 次</p>
     ${result.probes.map((p) => `
       <div class="probe ${p.ok ? "ok" : "bad"}">
-        <div class="name">${p.ok ? "✅" : "❌"} ${p.name}</div>
-        <div class="reason">${p.reason}</div>
+        <div class="name">${p.ok ? "✅" : "❌"} ${escapeHtml(p.name)}</div>
+        <div class="reason">${escapeHtml(p.reason)}</div>
         <details><summary>查看真实证据</summary>
           <pre>${escapeHtml(JSON.stringify(p.evidence, null, 2))}</pre>
         </details>
@@ -184,7 +184,8 @@ function renderResult(result) {
 }
 
 function escapeHtml(s) {
-  return String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+  return String(s ?? "").replace(/[&<>"']/g,
+    (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
 async function verify() {

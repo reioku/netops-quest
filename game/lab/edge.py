@@ -266,6 +266,12 @@ class _Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt: str, *args: Any) -> None:
         pass
 
+    def handle_one_request(self) -> None:
+        try:
+            super().handle_one_request()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            self.close_connection = True
+
     def do_GET(self) -> None:
         self._serve()
 
@@ -483,8 +489,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self.wfile.write(body)
             conn.close()
         except OSError as exc:
-            self._send(504 if "timed out" in str(exc).lower() else 502,
-                       f"502 bad gateway: {exc}\n".encode(),
+            status = 504 if "timed out" in str(exc).lower() else 502
+            label = "504 gateway timeout" if status == 504 else "502 bad gateway"
+            self._send(status, f"{label}: {exc}\n".encode(),
                        "text/plain; charset=utf-8", head)
 
     def _send(self, status: int, body: bytes, ctype: str, head: bool = False,
